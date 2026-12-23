@@ -1,0 +1,281 @@
+name: Cloud R&D Forensic Probe — Exynos SM-P625 Android 17 (One UI 9.0) Bridge Feasibility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe-exynos-a17:
+    name: Binary Forensic Audit of Exynos SM-P625 A17 (HIDL, VNDK 33, Linux 4.14 BPF, SELinux)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout builder
+        uses: actions/checkout@v7
+        with:
+          path: builder
+
+      - name: Maximize disk space
+        uses: rokibhasansagar/slimhub_actions@v25.42.5
+
+      - name: Clone QuantumROM & install forensic tools
+        run: |
+          git clone --depth=1 https://github.com/MerPen44/QuantumROM.git quantum
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -yq
+          sudo apt-get install -yq --no-install-recommends \
+            p7zip-full lz4 erofs-utils android-sdk-libsparse-utils e2fsprogs \
+            binutils qemu-user-static secilc unzip curl python3 python3-pip jq
+          pip3 install -q pycryptodome requests
+
+      - name: Download Exynos SM-P625 (EUX, Android 17 / One UI 9.0) + Android-17_SDK-37.0.zip + SM-P615 Stock Vendor
+        working-directory: quantum
+        run: |
+          set -o pipefail
+          source "$(pwd)/scripts/QuantumRom.sh"
+          mkdir -p /tmp/probe_a17 /tmp/probe_p615 /tmp/probe_vndk17
+
+          echo "=== [1/4] Fetching QuantumROM Android-17_SDK-37.0.zip ==="
+          curl -fL --retry 3 \
+            "https://github.com/SN-Abdullah-Al-Noman/QuantumROM/releases/download/VNDKS/Android-17_SDK-37.0.zip" \
+            -o /tmp/probe_vndk17/Android-17_SDK-37.0.zip
+          unzip -l /tmp/probe_vndk17/Android-17_SDK-37.0.zip | tee /tmp/probe_vndk17/listing.txt
+          unzip -qo /tmp/probe_vndk17/Android-17_SDK-37.0.zip -d /tmp/probe_vndk17/unpacked
+
+          echo "=== [2/4] Downloading Exynos SM-P625 (EUX, OS=17 / One UI 9.0) ==="
+          DOWNLOAD_FIRMWARE "SM-P625" "EUX" "/tmp/probe_a17"
+          EXTRACT_FIRMWARE "/tmp/probe_a17"
+          EXTRACT_SUPER_IMG "/tmp/probe_a17"
+          PREPARE_PARTITIONS "/tmp/probe_a17" || true
+          rm -rf /tmp/probe_a17/*_b.img
+          for img in /tmp/probe_a17/*_a.img; do
+              [ -f "$img" ] && mv -f "$img" "${img%_a.img}.img" || true
+          done
+          find /tmp/probe_a17 -mindepth 1 -maxdepth 1 \
+            ! -name 'system.img' ! -name 'product.img' ! -name 'system_ext.img' \
+            -exec rm -rf {} +
+          sudo bash -c 'source "'"$(pwd)"'/scripts/QuantumRom.sh"; EXTRACT_FIRMWARE_IMG "/tmp/probe_a17" "all"'
+          sudo chown -R "$(id -u):$(id -g)" /tmp/probe_a17
+          rm -f /tmp/probe_a17/*.img
+
+          echo "=== [3/4] Downloading SM-P615 Stock (EGY) Vendor + hwservicemanager reference ==="
+          DOWNLOAD_FIRMWARE "SM-P615" "EGY" "/tmp/probe_p615"
+          for zf in /tmp/probe_p615/*.zip; do 7z x -y -bd -o/tmp/probe_p615 "$zf"; rm -f "$zf"; done
+          for mf in /tmp/probe_p615/*.md5; do mv "$mf" "${mf%.md5}"; done
+          for tf in /tmp/probe_p615/AP_*.tar; do tar -xf "$tf" -C /tmp/probe_p615; done
+          rm -f /tmp/probe_p615/*.tar
+          [ -f /tmp/probe_p615/super.img.lz4 ] && lz4 -d -f /tmp/probe_p615/super.img.lz4 /tmp/probe_p615/super.img && rm -f /tmp/probe_p615/super.img.lz4
+          EXTRACT_SUPER_IMG "/tmp/probe_p615"
+          PREPARE_PARTITIONS "/tmp/probe_p615" || true
+          find /tmp/probe_p615 -mindepth 1 -maxdepth 1 ! -name 'vendor.img' ! -name 'system.img' -exec rm -rf {} +
+          sudo bash -c 'source "'"$(pwd)"'/scripts/QuantumRom.sh"; EXTRACT_FIRMWARE_IMG "/tmp/probe_p615" "all"'
+          sudo chown -R "$(id -u):$(id -g)" /tmp/probe_p615
+          rm -f /tmp/probe_p615/*.img
+
+      - name: Run Deep Binary Forensic Audit of All 3 Android 17 Walls
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, pathlib, re, shutil, subprocess, zipfile
+
+          a17 = pathlib.Path("/tmp/probe_a17/system/system")
+          a17_sext = pathlib.Path("/tmp/probe_a17/system_ext")
+          if not a17_sext.is_dir():
+              a17_sext = a17 / "system_ext"
+          a17_prod = pathlib.Path("/tmp/probe_a17/product")
+          p615_sys = pathlib.Path("/tmp/probe_p615/system/system")
+          p615_vnd = pathlib.Path("/tmp/probe_p615/vendor")
+          vndk17 = pathlib.Path("/tmp/probe_vndk17/unpacked")
+
+          def run(cmd, env=None):
+              return subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False, env=env)
+
+          def dt_needed(p):
+              if not p.is_file():
+                  return None
+              r = run(["readelf", "-d", str(p)])
+              return re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", r.stdout)
+
+          def has_strings(p, patterns):
+              if not p.is_file():
+                  return {"present": False}
+              data = p.read_bytes()
+              out = {"present": True, "size": len(data)}
+              for pat in patterns:
+                  out[pat] = pat.encode("ascii") in data
+              return out
+
+          report = {}
+
+          # 0. Build metadata of SM-P625 EUX Android 17
+          props = {}
+          for line in (a17 / "build.prop").read_text(errors="replace").splitlines():
+              if "=" in line and not line.startswith("#"):
+                  k, v = line.split("=", 1)
+                  props[k.strip()] = v.strip()
+          report["metadata"] = {
+              k: props.get(k) for k in (
+                  "ro.system.build.id", "ro.system.build.version.incremental",
+                  "ro.system.build.version.release", "ro.system.build.version.sdk",
+                  "ro.build.version.oneui", "ro.system.product.cpu.abilist",
+                  "ro.product.system.model", "ro.build.version.security_patch"
+              )
+          }
+
+          # Collect all available 64-bit .so libs in A17 system + system_ext + P615 vendor
+          avail64 = set()
+          for d in (a17 / "lib64", a17_sext / "lib64", p615_vnd / "lib64", p615_vnd / "lib64" / "hw"):
+              if d.is_dir():
+                  for f in d.rglob("*.so"):
+                      avail64.add(f.name)
+
+          # WALL 1: Exynos SurfaceFlinger + HIDL Client Support + hwservicemanager
+          sf = a17 / "bin" / "surfaceflinger"
+          sf_needed = dt_needed(sf) or []
+          sf_missing = [l for l in sf_needed if l not in avail64]
+          sf_qti = [l for l in sf_needed if "qti" in l.lower() or "qualcomm" in l.lower()]
+
+          hwsm_paths = [
+              a17 / "bin" / "hwservicemanager",
+              a17_sext / "bin" / "hwservicemanager",
+          ]
+          hwsm_a17_present = any(p.is_file() for p in hwsm_paths)
+
+          # Check HIDL client symbols inside A17 surfaceflinger, audioserver, libaudioflinger, cameraserver, libcameraservice, telephony
+          hidl_probes = {
+              "surfaceflinger": has_strings(sf, [
+                  "android.hardware.graphics.composer@2.1",
+                  "android.hardware.graphics.composer@2.4",
+                  "android.hardware.graphics.composer3",
+                  "hwservicemanager",
+                  "libhidlbase",
+              ]),
+              "libsurfaceflinger.so": has_strings(a17 / "lib64" / "libsurfaceflinger.so", [
+                  "android.hardware.graphics.composer@2.1",
+                  "android.hardware.graphics.composer@2.4",
+                  "android.hardware.graphics.composer3",
+                  "getService",
+              ]),
+              "audioserver": has_strings(a17 / "bin" / "audioserver", [
+                  "android.hardware.audio@6.0",
+                  "android.hardware.audio@7.0",
+                  "android.hardware.audio.core",
+              ]),
+              "libaudioflinger.so": has_strings(a17 / "lib64" / "libaudioflinger.so", [
+                  "android.hardware.audio@6.0",
+                  "android.hardware.audio@7.0",
+                  "libaudiohal@6.0",
+                  "libaudiohal@7.0",
+                  "libaudiohal@aidl",
+              ]),
+              "libaudiohal_libs": sorted(p.name for p in (a17 / "lib64").glob("libaudiohal*.so")),
+              "cameraserver": has_strings(a17 / "bin" / "cameraserver", [
+                  "android.hardware.camera.provider@2.4",
+                  "android.hardware.camera.provider@2.6",
+                  "android.hardware.camera.provider.ICameraProvider",
+              ]),
+              "libcameraservice.so": has_strings(a17 / "lib64" / "libcameraservice.so", [
+                  "android.hardware.camera.provider@2.4",
+                  "android.hardware.camera.provider@2.6",
+                  "android.hardware.camera.provider.ICameraProvider",
+              ]),
+              "libhidlbase_present": (a17 / "lib64" / "libhidlbase.so").is_file(),
+              "libhidl_libs_count": len(list((a17 / "lib64").glob("*hidl*"))) + len(list((a17 / "lib64").glob("android.hardware.*@*.so"))),
+              "composer_hidl_libs": sorted(p.name for p in (a17 / "lib64").glob("*composer*.so")),
+              "audio_hidl_libs": sorted(p.name for p in (a17 / "lib64").glob("android.hardware.audio@*.so")),
+              "camera_hidl_libs": sorted(p.name for p in (a17 / "lib64").glob("android.hardware.camera.provider@*.so")),
+              "radio_hidl_libs": sorted(p.name for p in (a17 / "lib64").glob("android.hardware.radio@*.so")),
+          }
+
+          # Check framework / telephony-common.jar for HIDL IRadio@1.2 / 1.4
+          tel_jar = a17 / "framework" / "telephony-common.jar"
+          tel_hidl = {"present": tel_jar.is_file()}
+          if tel_jar.is_file():
+              with zipfile.ZipFile(tel_jar) as zf:
+                  blob = b"".join(zf.read(n) for n in zf.namelist() if n.endswith(".dex"))
+                  for tok in ("android/hardware/radio/V1_0/IRadio", "android/hardware/radio/V1_2/IRadio", "android/hardware/radio/V1_4/IRadio", "android/hardware/radio/network/IRadioNetwork"):
+                      tel_hidl[tok] = tok.encode() in blob
+          hidl_probes["telephony_common_jar"] = tel_hidl
+
+          # Test whether P615 stock hwservicemanager can link against A17 lib64 under QEMU ARM64!
+          p615_hwsm = p615_sys / "bin" / "hwservicemanager"
+          hwsm_transplant_test = {"stock_p615_hwsm_exists": p615_hwsm.is_file()}
+          if p615_hwsm.is_file():
+              hw_needed = dt_needed(p615_hwsm) or []
+              hwsm_transplant_test["needed"] = hw_needed
+              hwsm_transplant_test["missing_in_a17"] = [l for l in hw_needed if l not in avail64]
+              linker64 = a17 / "bin" / "bootstrap" / "linker64"
+              if not linker64.is_file():
+                  linker64 = a17 / "bin" / "linker64"
+              env = os.environ.copy()
+              env["LD_LIBRARY_PATH"] = f"{a17 / 'lib64'}:{a17 / 'lib64' / 'bootstrap'}:{a17_sext / 'lib64'}"
+              # Dry-run ld check via qemu (won't connect to binder in container, but proves dynamic linker resolves all symbols!)
+              r = run(["qemu-aarch64-static", str(linker64), str(p615_hwsm)], env=env)
+              hwsm_transplant_test["qemu_rc"] = r.returncode
+              hwsm_transplant_test["qemu_stderr"] = (r.stderr or "")[:400]
+
+          report["wall_1_hidl_and_surfaceflinger"] = {
+              "surfaceflinger_needed_count": len(sf_needed),
+              "surfaceflinger_qti_libs": sf_qti,
+              "surfaceflinger_missing_libs": sf_missing,
+              "hwservicemanager_in_a17": hwsm_a17_present,
+              "a17_vintf_matrices": sorted(p.name for p in (a17 / "etc" / "vintf").glob("compatibility_matrix*.xml")),
+              "hidl_clients": hidl_probes,
+              "hwsm_transplant_test": hwsm_transplant_test,
+          }
+
+          # WALL 2: VNDK v33 + Android-17_SDK-37.0.zip + linkerconfig
+          vndk17_files = sorted(str(p.relative_to(vndk17)) for p in vndk17.rglob("*") if p.is_file())
+          lc = a17 / "bin" / "linkerconfig"
+          lc_info = has_strings(lc, ["vndk", "com.android.vndk.v", "ro.vndk.version", "vndk_in_system", "33", "34"])
+          report["wall_2_vndk_and_linkerconfig"] = {
+              "quantum_android17_vndk_zip_files": vndk17_files,
+              "a17_system_ext_apexes": sorted(p.name for p in (a17_sext / "apex").iterdir()) if (a17_sext / "apex").is_dir() else [],
+              "a17_linkerconfig": lc_info,
+          }
+
+          # WALL 3: Linux 4.14 eBPF + netbpfload + SELinux secilc compilation + SDHMS
+          # Test actual secilc compilation of A17 CIL + P615 vendor CIL after our cleaner!
+          work_cil = pathlib.Path("/tmp/probe_cil")
+          work_cil.mkdir(exist_ok=True)
+          # Run our patch_p615_cil.sh on /tmp/probe_a17
+          cil_res = run(["bash", "builder/scripts/patch_p615_cil.sh", "/tmp/probe_a17", str(work_cil)])
+          cils_to_compile = sorted(str(p) for p in (work_cil / "p615_cil_stage").glob("*.cil"))
+          for vc in (
+              p615_vnd / "etc" / "selinux" / "vendor_sepolicy.cil",
+              p615_vnd / "etc" / "selinux" / "plat_pub_versioned.cil",
+          ):
+              if vc.is_file():
+                  cils_to_compile.append(str(vc))
+          sec_out = work_cil / "test_sepolicy"
+          sec_r = run(["secilc", "-M", "true", "-G", "-N", "-c", "30", "-o", str(sec_out), "-f", "/dev/null"] + cils_to_compile)
+
+          netbpf_rc = a17 / "etc" / "init" / "netbpfload.rc"
+          tether_apex = sorted(p.name for p in (a17 / "apex").glob("*tether*")) if (a17 / "apex").is_dir() else []
+          report["wall_3_linux414_bpf_selinux"] = {
+              "cil_cleaner_rc": cil_res.returncode,
+              "cil_cleaner_tail": (cil_res.stdout or "")[-400:],
+              "secilc_v30_compile_rc": sec_r.returncode,
+              "secilc_output_bytes": sec_out.stat().st_size if sec_out.is_file() else 0,
+              "secilc_stderr": (sec_r.stderr or "")[:600],
+              "a17_tethering_apex": tether_apex,
+              "netbpfload_rc_tail": netbpf_rc.read_text(errors="replace")[-600:] if netbpf_rc.is_file() else "missing",
+              "a17_mapping_cils": sorted(p.name for p in (a17 / "etc" / "selinux" / "mapping").glob("*.cil")) if (a17 / "etc" / "selinux" / "mapping").is_dir() else [],
+          }
+
+          # Check floating_feature AI keys in SM-P625 EUX A17
+          ff_txt = (a17 / "etc" / "floating_feature.xml").read_text(errors="replace")
+          ai_lines = [l.strip() for l in ff_txt.splitlines() if "AI" in l or "GENAI" in l][:20]
+          report["sm_p625_a17_ai_features"] = ai_lines
+
+          out_p = pathlib.Path("/tmp/probe_exynos_a17_report.json")
+          out_p.write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print(json.dumps(report, indent=2))
+          PYEOF
+
+      - name: Upload Forensic Probe Report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: SM-P625-Exynos-Android17-Forensic-Report
+          path: /tmp/probe_exynos_a17_report.json
