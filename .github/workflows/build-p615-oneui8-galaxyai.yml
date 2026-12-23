@@ -15,9 +15,9 @@ on:
         default: "SM-P625"
 
       TARGET_CSC_OR_URL:
-        description: "Primary Base CSC (ARO for SM-P625 One UI 8.0 Exynos, EUX for SM-X516B)"
+        description: "Primary Base CSC (EUX for SM-P625 One UI 9.0 / Android 17 Exynos, ARO for One UI 8.0 / Android 16 Exynos)"
         required: true
-        default: "ARO"
+        default: "EUX"
 
       TARGET_FW_VERSION:
         description: "Leave empty to auto-pull Samsung's newest One UI version, or pin a specific string"
@@ -25,15 +25,15 @@ on:
         default: ""
 
       AI_DONOR_MODEL:
-        description: "Flagship One UI 8.0 (Android 16) EROFS Galaxy AI Donor (SM-S711B=S23 FE Exynos A16 EROFS, SM-X716B=Tab S9 EROFS)"
+        description: "Flagship Galaxy AI Donor (SM-X716B=Tab S9 5G A17/OneUI9 Tablet AI, SM-S711B=S23 FE A16/OneUI8 AI)"
         required: true
         type: choice
         options:
-          - "SM-S711B"
           - "SM-X716B"
+          - "SM-S711B"
           - "SM-X706B"
           - "SM-S908B"
-        default: "SM-S711B"
+        default: "SM-X716B"
 
       AI_DONOR_CSC:
         description: "Flagship Galaxy AI Donor CSC"
@@ -125,9 +125,9 @@ jobs:
             echo "STOCK_DEVICE=SM-P615"
             echo "STOCK_CSC_VAL=${{ inputs.STOCK_CSC || 'EGY' }}"
             echo "TARGET_DEVICE=${{ inputs.TARGET_DEVICE || 'SM-P625' }}"
-            echo "TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK=${{ inputs.TARGET_CSC_OR_URL || 'ARO' }}"
+            echo "TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK=${{ inputs.TARGET_CSC_OR_URL || 'EUX' }}"
             echo "TARGET_FW_VERSION=${{ inputs.TARGET_FW_VERSION || '' }}"
-            echo "AI_DONOR_MODEL_VAL=${{ inputs.AI_DONOR_MODEL || 'SM-S711B' }}"
+            echo "AI_DONOR_MODEL_VAL=${{ inputs.AI_DONOR_MODEL || 'SM-X716B' }}"
             echo "AI_DONOR_CSC_VAL=${{ inputs.AI_DONOR_CSC || 'EUX' }}"
             echo "SIM_SLOTS_VAL=${{ inputs.SIM_SLOTS_COUNT || '1' }}"
             echo "FIRM_DIR=${QUANTUM_DIR}/FW/${{ inputs.TARGET_DEVICE || 'SM-P625' }}"
@@ -323,13 +323,41 @@ jobs:
             PATCH_SELINUX "$FIRM_DIR"
             DISABLE_SECURITY "$FIRM_DIR"
 
-            # Install Exynos 9611 VNDK v33 APEX
+            # Install Exynos 9611 VNDK v33 APEX + synchronized system_ext VINTF manifest (supports BOTH Android 16 & Android 17 / One UI 9.0!)
             TARGET_SYS_EXT_DIR="$(GET_SYSTEM_EXT_DIR "$FIRM_DIR")"
             [ -n "$TARGET_SYS_EXT_DIR" ] || TARGET_SYS_EXT_DIR="${FIRM_DIR}/system/system/system_ext"
-            mkdir -p "${TARGET_SYS_EXT_DIR}/apex"
+            mkdir -p "${TARGET_SYS_EXT_DIR}/apex" "${TARGET_SYS_EXT_DIR}/etc/vintf"
             rm -f "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v31.apex"
-            cp -f "${QUANTUM_DIR}/P615_ASSETS/com.android.vndk.v33.apex" "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
+
+            CUR_SDK="$(grep -m1 '^ro.system.build.version.sdk=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r' || echo 36)"
+            VNDK_INSTALLED=0
+            if [ "${CUR_SDK:-36}" -ge 37 ]; then
+                echo "[A17 BRIDGE] Detected Android 17+ (SDK ${CUR_SDK}) — fetching official QuantumROM Android-17_SDK-37.0 VNDK v33 APEX & VINTF manifest..."
+                mkdir -p "$WORK_DIR/vndk17"
+                if curl -fL --retry 3 \
+                    "https://github.com/SN-Abdullah-Al-Noman/QuantumROM/releases/download/VNDKS/Android-17_SDK-37.0.zip" \
+                    -o "$WORK_DIR/vndk17/vndk17.zip" \
+                   && unzip -qo "$WORK_DIR/vndk17/vndk17.zip" "33/*" -d "$WORK_DIR/vndk17" \
+                   && [ -f "$WORK_DIR/vndk17/33/apex/com.android.vndk.v33.apex" ]; then
+                    cp -f "$WORK_DIR/vndk17/33/apex/com.android.vndk.v33.apex" "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
+                    if [ -f "$WORK_DIR/vndk17/33/etc/vintf/manifest.xml" ]; then
+                        cp -f "$WORK_DIR/vndk17/33/etc/vintf/manifest.xml" "${TARGET_SYS_EXT_DIR}/etc/vintf/manifest.xml"
+                        chmod 0644 "${TARGET_SYS_EXT_DIR}/etc/vintf/manifest.xml"
+                    fi
+                    echo "[OK] Installed official Android 17 SDK-37 VNDK v33 APEX + VINTF manifest!"
+                    VNDK_INSTALLED=1
+                fi
+                rm -rf "$WORK_DIR/vndk17"
+            fi
+            if [ "$VNDK_INSTALLED" -ne 1 ]; then
+                cp -f "${QUANTUM_DIR}/P615_ASSETS/com.android.vndk.v33.apex" "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
+            fi
             chmod 0644 "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
+
+            # Guarantee system_ext/etc/vintf/manifest.xml declares VNDK 33 (not SM-P625's VNDK 31!)
+            if [ -f "${TARGET_SYS_EXT_DIR}/etc/vintf/manifest.xml" ]; then
+                sed -i 's|<version>31</version>|<version>33</version>|g' "${TARGET_SYS_EXT_DIR}/etc/vintf/manifest.xml" || true
+            fi
 
             # Install dedicated Samsung-style Software Update app into /system/priv-app/
             bash "$BUILDER_DIR/scripts/build_ota_updater_apk.sh" \

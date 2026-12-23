@@ -240,6 +240,34 @@ def audit_vintf_compatibility(sys_root: pathlib.Path, vnd_root: pathlib.Path, se
             "CRITICAL: hwservicemanager is REMOVED in this OS base! SM-P615 Android 13 HIDL vendor HALs (Audio, Camera, RIL, Composer) CANNOT register without hwservicemanager!"
         )
 
+    # Check system_ext VINTF manifest declares VNDK 33 & verify core HIDL client libs exist for SM-P615!
+    sext_vndk_versions = []
+    for sr in resolve_sext_roots(sys_root, sext_root):
+        sm = sr / "etc" / "vintf" / "manifest.xml"
+        if sm.is_file():
+            txt = sm.read_text(encoding="utf-8", errors="replace")
+            sext_vndk_versions.extend(re.findall(r"<vndk>\s*<version>(\d+)</version>", txt))
+    res["details"]["system_ext_manifest_vndk"] = sext_vndk_versions
+    if sext_vndk_versions and "33" not in sext_vndk_versions:
+        res["blockers"].append(
+            f"CRITICAL VNDK MANIFEST MISMATCH: system_ext/etc/vintf/manifest.xml declares VNDK {sext_vndk_versions} instead of 33!"
+        )
+
+    req_hidl_clients = [
+        "libhidlbase.so",
+        "android.hardware.graphics.composer@2.1.so",
+        "android.hardware.audio@6.0.so",
+        "libaudiohal@6.0.so",
+        "android.hardware.camera.provider@2.6.so",
+        "android.hardware.radio@1.4.so",
+    ]
+    missing_hidl_clients = [h for h in req_hidl_clients if not (sys_root / "lib64" / h).is_file()]
+    res["details"]["missing_core_hidl_clients"] = missing_hidl_clients
+    if missing_hidl_clients:
+        res["blockers"].append(
+            f"CRITICAL: Missing core HIDL client libraries for SM-P615 vendor HALs: {missing_hidl_clients}"
+        )
+
     # Check 32-bit + 64-bit zygote / app_process / linker
     has_app64 = (sys_root / "bin" / "app_process64").is_file()
     has_app32 = (sys_root / "bin" / "app_process32").is_file()
