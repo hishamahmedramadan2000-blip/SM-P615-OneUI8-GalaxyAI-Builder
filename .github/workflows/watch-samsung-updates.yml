@@ -68,7 +68,7 @@ jobs:
                   "TARGET_DEVICE": "SM-P625",
                   "TARGET_CSC_OR_URL": "ARO",
                   "TARGET_FW_VERSION": "",
-                  "AI_DONOR_MODEL": "SM-X706B",
+                  "AI_DONOR_MODEL": "SM-S711B",
                   "AI_DONOR_CSC": "EUX",
                   "STOCK_CSC": "EGY",
                   "OUTPUT_FILESYSTEM": "erofs",

@@ -25,15 +25,15 @@ on:
         default: ""
 
       AI_DONOR_MODEL:
-        description: "Flagship One UI 8.0 (Android 16) Galaxy AI + Note Assist Donor (SM-X706B=Tab S8 5G Tablet AI, SM-S908B=S22 Ultra Exynos AI, SM-S901B=S22 Exynos AI)"
+        description: "Flagship One UI 8.0 (Android 16) EROFS Galaxy AI Donor (SM-S711B=S23 FE Exynos A16 EROFS, SM-X716B=Tab S9 EROFS)"
         required: true
         type: choice
         options:
+          - "SM-S711B"
+          - "SM-X716B"
           - "SM-X706B"
           - "SM-S908B"
-          - "SM-S901B"
-          - "SM-X716B"
-        default: "SM-X706B"
+        default: "SM-S711B"
 
       AI_DONOR_CSC:
         description: "Flagship Galaxy AI Donor CSC"
@@ -127,7 +127,7 @@ jobs:
             echo "TARGET_DEVICE=${{ inputs.TARGET_DEVICE || 'SM-P625' }}"
             echo "TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK=${{ inputs.TARGET_CSC_OR_URL || 'ARO' }}"
             echo "TARGET_FW_VERSION=${{ inputs.TARGET_FW_VERSION || '' }}"
-            echo "AI_DONOR_MODEL_VAL=${{ inputs.AI_DONOR_MODEL || 'SM-X706B' }}"
+            echo "AI_DONOR_MODEL_VAL=${{ inputs.AI_DONOR_MODEL || 'SM-S711B' }}"
             echo "AI_DONOR_CSC_VAL=${{ inputs.AI_DONOR_CSC || 'EUX' }}"
             echo "SIM_SLOTS_VAL=${{ inputs.SIM_SLOTS_COUNT || '1' }}"
             echo "FIRM_DIR=${QUANTUM_DIR}/FW/${{ inputs.TARGET_DEVICE || 'SM-P625' }}"
@@ -213,37 +213,46 @@ jobs:
             source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
             mkdir -p "$AI_DONOR_DIR"
             DONOR_OK=0
-            for pair in "${AI_DONOR_MODEL_VAL}:${AI_DONOR_CSC_VAL}" "SM-X706B:EUX" "SM-S908B:EUX" "SM-S901B:EUX"; do
+            PREV_PAIR=""
+            for pair in "${AI_DONOR_MODEL_VAL}:${AI_DONOR_CSC_VAL}" "SM-S711B:EUX" "SM-X716B:EUX"; do
+                [ "$pair" = "$PREV_PAIR" ] && continue
+                PREV_PAIR="$pair"
                 D_MOD="${pair%%:*}"
                 D_CSC="${pair##*:}"
                 if "$samloader" check-update --model "$D_MOD" --region "$D_CSC" >/dev/null 2>&1; then
                     echo "Resolved Flagship Galaxy AI Donor: ${D_MOD} (${D_CSC})"
                     rm -rf "${AI_DONOR_DIR:?}"/*
                     if DOWNLOAD_FIRMWARE "$D_MOD" "$D_CSC" "$AI_DONOR_DIR"; then
-                        DONOR_OK=1
-                        break
+                        EXTRACT_FIRMWARE "$AI_DONOR_DIR"
+                        EXTRACT_SUPER_IMG "$AI_DONOR_DIR"
+                        PREPARE_PARTITIONS "$AI_DONOR_DIR" || true
+                        rm -rf "$AI_DONOR_DIR"/*_b.img
+                        for img in "$AI_DONOR_DIR"/*_a.img; do
+                            [ -f "$img" ] || continue
+                            mv -f "$img" "${img%_a.img}.img"
+                        done
+                        find "$AI_DONOR_DIR" -mindepth 1 -maxdepth 1 \
+                          ! -name 'product.img' ! -name 'system.img' ! -name 'system_ext.img' \
+                          -exec rm -rf {} +
+                        if sudo bash -c 'source "'"${QUANTUM_DIR}"'/scripts/QuantumRom.sh"; EXTRACT_FIRMWARE_IMG "'"$AI_DONOR_DIR"'" "all"' \
+                           && [ -d "${AI_DONOR_DIR}/system/system/etc" ]; then
+                            sudo chown -R "$(id -u):$(id -g)" "$AI_DONOR_DIR"
+                            chmod -R u+rwX "$AI_DONOR_DIR"
+                            rm -rf "$AI_DONOR_DIR"/*.img
+                            echo "[OK] Extracted Flagship Galaxy AI Donor ${D_MOD} (${D_CSC}) cleanly!"
+                            DONOR_OK=1
+                            break
+                        else
+                            echo "[WARN] Donor ${D_MOD} (${D_CSC}) uses unsupported host FS (e.g. f2fs on Azure kernel); trying next EROFS donor..."
+                            sudo rm -rf "${AI_DONOR_DIR:?}"/*
+                        fi
                     fi
                 fi
             done
             if [ "$DONOR_OK" -ne 1 ]; then
-                echo "Error: Could not download Flagship Galaxy AI donor firmware!"
+                echo "Error: Could not download & extract any Flagship Galaxy AI donor firmware!"
                 exit 1
             fi
-            EXTRACT_FIRMWARE "$AI_DONOR_DIR"
-            EXTRACT_SUPER_IMG "$AI_DONOR_DIR"
-            PREPARE_PARTITIONS "$AI_DONOR_DIR" || true
-            rm -rf "$AI_DONOR_DIR"/*_b.img
-            for img in "$AI_DONOR_DIR"/*_a.img; do
-                [ -f "$img" ] || continue
-                mv -f "$img" "${img%_a.img}.img"
-            done
-            find "$AI_DONOR_DIR" -mindepth 1 -maxdepth 1 \
-              ! -name 'product.img' ! -name 'system.img' ! -name 'system_ext.img' \
-              -exec rm -rf {} +
-            sudo bash -c 'source "'"${QUANTUM_DIR}"'/scripts/QuantumRom.sh"; EXTRACT_FIRMWARE_IMG "'"$AI_DONOR_DIR"'" "all"'
-            sudo chown -R "$(id -u):$(id -g)" "$AI_DONOR_DIR"
-            chmod -R u+rwX "$AI_DONOR_DIR"
-            rm -rf "$AI_DONOR_DIR"/*.img
 
             DONOR_FF="${AI_DONOR_DIR}/system/system/etc/floating_feature.xml"
             [ -f "$DONOR_FF" ] && cp -f "$DONOR_FF" "${OUT_DIR}/donor_ai_floating_feature.xml"
