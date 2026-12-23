@@ -288,7 +288,7 @@ if [ -f "$RECOVERY_RAW" ] && [ "$(stat -c%s "$RECOVERY_RAW")" -gt 10000000 ]; th
     cp -f "$RECOVERY_RAW" "${OUT_DIR}/recovery.img"
 fi
 
-echo "=== Building 1-Click Odin AP Package (AP_OneUI8_GalaxyAI_SM-P615_Odin.tar) ==="
+echo "=== Building 1-Click Odin AP Package (AP_OneUI_GalaxyAI_SM-P615_Odin.tar) ==="
 ODIN_STAGE="${STAGE_DIR}/odin_ap"
 mkdir -p "$ODIN_STAGE"
 
@@ -305,22 +305,26 @@ if [ -f "${OUT_DIR}/recovery.img" ]; then
     lz4 -B6 --content-size -f "${OUT_DIR}/recovery.img" "${ODIN_STAGE}/recovery.img.lz4"
     ODIN_ENTRIES=(boot.img.lz4 dtbo.img.lz4 vbmeta.img.lz4 recovery.img.lz4 super.img.lz4)
 
-    # Also build standalone Odin Recovery + vbmeta kit tar for EFS backup / TWRP users
+    # Also build standalone Odin Recovery + vbmeta kit tar for EFS backup / custom recovery users
     pushd "$ODIN_STAGE" >/dev/null
     tar -H ustar -cf "${OUT_DIR}/SM-P615-Odin-Recovery-Kit.tar" recovery.img.lz4 vbmeta.img.lz4
     popd >/dev/null
 fi
 
-ODIN_AP_TAR="${OUT_DIR}/AP_OneUI8_GalaxyAI_SM-P615_Odin.tar"
+ODIN_AP_TAR="${OUT_DIR}/AP_OneUI_GalaxyAI_SM-P615_Odin.tar"
 pushd "$ODIN_STAGE" >/dev/null
 tar -H ustar -cf "$ODIN_AP_TAR" "${ODIN_ENTRIES[@]}"
 popd >/dev/null
 rm -rf "$ODIN_STAGE"
 echo "[OK] Created 1-Click Odin AP tar: $ODIN_AP_TAR ($(stat -c%s "$ODIN_AP_TAR") bytes)"
 
-echo "=== Compressing super.img with fast xz (-1, multi-part OTA ready) & verifying stream ==="
-xz -T0 -1 "${STAGE_DIR}/super.img"
-xz -t "${STAGE_DIR}/super.img.xz"
+echo "=== Compressing super.img with universal gzip (works in LineageOS Recovery & TWRP) ==="
+if command -v pigz >/dev/null 2>&1; then
+    pigz -1 "${STAGE_DIR}/super.img"
+else
+    gzip -1 "${STAGE_DIR}/super.img"
+fi
+gzip -t "${STAGE_DIR}/super.img.gz"
 
 cp -a "${BUILDER_DIR}/template/META-INF" "${STAGE_DIR}/"
 sed -i 's/\r$//' "${STAGE_DIR}/META-INF/com/google/android/update-binary" \
@@ -333,13 +337,13 @@ for img in boot.img dtbo.img vbmeta_disabled.img; do
     fi
 done
 
-ZIP_OUT="${OUT_DIR}/OneUI8-GalaxyAI-SM-P615-TWRP.zip"
+ZIP_OUT="${OUT_DIR}/OneUI-GalaxyAI-SM-P615-OTA.zip"
 rm -f "$ZIP_OUT"
 pushd "$STAGE_DIR" >/dev/null
-7z a -tzip "$ZIP_OUT" META-INF super.img.xz boot.img dtbo.img vbmeta_disabled.img -mx=0
+7z a -tzip "$ZIP_OUT" META-INF super.img.gz boot.img dtbo.img vbmeta_disabled.img -mx=0
 popd >/dev/null
 
 sha256sum "$ODIN_AP_TAR" "$ZIP_OUT" "${OUT_DIR}/boot.img" "${OUT_DIR}/dtbo.img" "${OUT_DIR}/vbmeta_disabled.img" \
     > "${OUT_DIR}/SHA256SUMS.txt"
 
-echo "[OK] Created Odin AP tar & TWRP flashable zip in ${OUT_DIR}"
+echo "[OK] Created Odin AP tar & Universal Recovery OTA zip in ${OUT_DIR}"

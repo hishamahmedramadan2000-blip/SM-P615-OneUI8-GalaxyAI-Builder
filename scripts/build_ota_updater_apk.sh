@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Mode 1 (--compile): Compile P615SoftwareUpdate.apk BEFORE slimhub_actions removes Android SDK.
-# Mode 2 (--install): Install precompiled P615SoftwareUpdate.apk + privapp perms + OTA props into ROM.
+# Mode 1 (--compile): Compile Settings-integrated Software Update APK (package: com.wssyncmldm)
+#                     BEFORE slimhub_actions removes Android SDK.
+# Mode 2 (--install): Replace deleted stock FotaAgent with our Settings-integrated OTA app,
+#                     install privapp-permissions XML, and configure SM-P615 OTA props.
 
 MODE="${1:-}"
 if [ "$MODE" = "--compile" ]; then
@@ -23,9 +25,9 @@ if [ "$MODE" = "--compile" ]; then
         exit 0
     fi
 
-    echo "=== Compiling native One UI 8 Software Update app (channel: ${GH_REPO}) ==="
+    echo "=== Compiling Settings-integrated Software Update app (com.wssyncmldm, channel: ${GH_REPO}) ==="
     cp -a "$APP_SRC" "${BUILD_TMP}/src"
-    sed -i "s|__GITHUB_REPO__|${GH_REPO}|g" "${BUILD_TMP}/src/src/com/p615/softwareupdate/MainActivity.java"
+    sed -i "s|__GITHUB_REPO__|${GH_REPO}|g" "${BUILD_TMP}/src/src/com/wssyncmldm/MainActivity.java"
 
     mkdir -p "${BUILD_TMP}/res_flat" "${BUILD_TMP}/gen" "${BUILD_TMP}/classes" "${BUILD_TMP}/dex"
     "${BT_DIR}/aapt2" compile --dir "${BUILD_TMP}/src/res" -o "${BUILD_TMP}/res_flat/res.zip"
@@ -37,8 +39,9 @@ if [ "$MODE" = "--compile" ]; then
         "${BUILD_TMP}/res_flat/res.zip"
 
     javac -source 11 -target 11 -classpath "$PLATFORM_JAR" -d "${BUILD_TMP}/classes" \
-        "${BUILD_TMP}/gen/com/p615/softwareupdate/R.java" \
-        "${BUILD_TMP}/src/src/com/p615/softwareupdate/MainActivity.java"
+        "${BUILD_TMP}/gen/com/wssyncmldm/R.java" \
+        "${BUILD_TMP}/src/src/com/wssyncmldm/MainActivity.java" \
+        "${BUILD_TMP}/src/src/com/wssyncmldm/UpdateHistoryProvider.java"
 
     "${BT_DIR}/d8" --min-api 31 --lib "$PLATFORM_JAR" --output "${BUILD_TMP}/dex" \
         $(find "${BUILD_TMP}/classes" -name '*.class')
@@ -59,34 +62,40 @@ if [ "$MODE" = "--compile" ]; then
         --out "$OUT_APK" \
         "${BUILD_TMP}/aligned.apk"
 
-    echo "[OK] Compiled signed P615SoftwareUpdate.apk -> ${OUT_APK} ($(stat -c%s "$OUT_APK") bytes)"
+    echo "[OK] Compiled signed Settings-integrated P615SoftwareUpdate.apk -> ${OUT_APK} ($(stat -c%s "$OUT_APK") bytes)"
 
 elif [ "$MODE" = "--install" ]; then
     APK_PATH="$2"
     FIRM_DIR="$(realpath "$3")"
     GH_REPO="$4"
     OTA_VERSION_CODE="${5:-1}"
-    BASE_LABEL="${6:-SM-P625 + Galaxy AI}"
+    BASE_LABEL="${6:-SM-X716B + Galaxy AI}"
 
     SYS_ROOT="${FIRM_DIR}/system/system"
+    # Ensure stock FotaAgent and its old privapp XML are replaced cleanly with zero duplicate collision
+    rm -rf "${SYS_ROOT}/priv-app/FotaAgent" "${SYS_ROOT}/app/FotaAgent"
+    rm -f "${SYS_ROOT}/etc/permissions/privapp-permissions-com.wssyncmldm.xml"
+
     DEST_DIR="${SYS_ROOT}/priv-app/P615SoftwareUpdate"
     mkdir -p "$DEST_DIR" "${SYS_ROOT}/etc/permissions"
 
     if [ -f "$APK_PATH" ]; then
         cp -f "$APK_PATH" "${DEST_DIR}/P615SoftwareUpdate.apk"
         chmod 0644 "${DEST_DIR}/P615SoftwareUpdate.apk"
-        echo "[OK] Installed P615SoftwareUpdate.apk into /system/priv-app/P615SoftwareUpdate/"
+        echo "[OK] Installed Settings-integrated P615SoftwareUpdate.apk (com.wssyncmldm) into /system/priv-app/P615SoftwareUpdate/"
     else
-        echo "[WARN] Precompiled APK not found at $APK_PATH"
+        echo "[FATAL] Precompiled P615SoftwareUpdate.apk not found at $APK_PATH" >&2
+        exit 1
     fi
 
-    cat <<'XMLEOF' > "${SYS_ROOT}/etc/permissions/privapp-permissions-com.p615.softwareupdate.xml"
+    cat <<'XMLEOF' > "${SYS_ROOT}/etc/permissions/privapp-permissions-com.wssyncmldm-p615.xml"
 <?xml version="1.0" encoding="utf-8"?>
 <permissions>
-    <privapp-permissions package="com.p615.softwareupdate">
+    <privapp-permissions package="com.wssyncmldm">
         <permission name="android.permission.REBOOT"/>
         <permission name="android.permission.RECOVERY"/>
-        <permission name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+        <permission name="android.permission.POST_NOTIFICATIONS"/>
+        <permission name="android.permission.ACCESS_CACHE_FILESYSTEM"/>
     </privapp-permissions>
 </permissions>
 XMLEOF

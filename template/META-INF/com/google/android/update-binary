@@ -1,5 +1,6 @@
 #!/sbin/sh
-# Verified TWRP / OrangeFox flasher script for Galaxy Tab S6 Lite LTE (SM-P615 / gta4xl)
+# Universal Recovery OTA Flasher for Samsung Galaxy Tab S6 Lite LTE (SM-P615 / gta4xl)
+# Works across LineageOS Recovery, TWRP, and OrangeFox (uses universal gzip/zcat/toybox).
 # Hard-blocks wrong models (e.g. SM-P610 / SM-P613 / SM-P619 / SM-P625) to prevent accidental bricks.
 
 OUTFD="$2"
@@ -16,7 +17,7 @@ abort() {
 }
 
 ui_print "================================================"
-ui_print "  One UI 8.0 + Galaxy AI (Note Assist) Edition"
+ui_print "  One UI + Galaxy AI (Note Assist) Edition"
 ui_print "  Target: Samsung Galaxy Tab S6 Lite LTE SM-P615"
 ui_print "================================================"
 
@@ -34,14 +35,30 @@ if [ -n "$BOOTLOADER" ]; then
     esac
 fi
 
-TMPDIR=/tmp/p615_oneui8_install
+TMPDIR=/tmp/p615_oneui_install
 rm -rf "$TMPDIR"
 mkdir -p "$TMPDIR"
 
 if [ -x /sbin/busybox ] && /sbin/busybox unzip --help >/dev/null 2>&1; then
     UNZIP_BIN="/sbin/busybox unzip"
-else
+elif command -v unzip >/dev/null 2>&1; then
     UNZIP_BIN="unzip"
+elif command -v toybox >/dev/null 2>&1; then
+    UNZIP_BIN="toybox unzip"
+else
+    abort "No unzip utility found in recovery!"
+fi
+
+if command -v zcat >/dev/null 2>&1; then
+    GZCAT="zcat"
+elif command -v gzip >/dev/null 2>&1; then
+    GZCAT="gzip -dc"
+elif command -v toybox >/dev/null 2>&1; then
+    GZCAT="toybox zcat"
+elif [ -x /sbin/busybox ]; then
+    GZCAT="/sbin/busybox zcat"
+else
+    GZCAT=""
 fi
 
 if command -v xz >/dev/null 2>&1; then
@@ -49,7 +66,7 @@ if command -v xz >/dev/null 2>&1; then
 elif [ -x /sbin/busybox ]; then
     XZCAT="/sbin/busybox xzcat"
 else
-    abort "Neither xz nor /sbin/busybox xzcat found in recovery!"
+    XZCAT=""
 fi
 
 SUPER_DEV="/dev/block/by-name/super"
@@ -75,11 +92,16 @@ $UNZIP_BIN -o "$ZIPFILE" boot.img dtbo.img vbmeta_disabled.img -d "$TMPDIR" >/de
 [ -s "$TMPDIR/dtbo.img" ] || abort "Extracted dtbo.img is missing or empty!"
 [ -s "$TMPDIR/vbmeta_disabled.img" ] || abort "Extracted vbmeta_disabled.img is missing or empty!"
 
-if $UNZIP_BIN -l "$ZIPFILE" 2>/dev/null | grep -q "super.img.xz"; then
-    ui_print "- Streaming One UI 8 + Galaxy AI super partition..."
+if $UNZIP_BIN -l "$ZIPFILE" 2>/dev/null | grep -q "super.img.gz"; then
+    [ -n "$GZCAT" ] || abort "gzip/zcat/toybox not found in recovery!"
+    ui_print "- Streaming One UI + Galaxy AI super partition (gzip)..."
+    $UNZIP_BIN -p "$ZIPFILE" super.img.gz | $GZCAT > "$SUPER_DEV" || abort "Failed flashing super.img.gz!"
+elif $UNZIP_BIN -l "$ZIPFILE" 2>/dev/null | grep -q "super.img.xz"; then
+    [ -n "$XZCAT" ] || abort "xz/busybox xzcat not found in recovery!"
+    ui_print "- Streaming One UI + Galaxy AI super partition (xz)..."
     $UNZIP_BIN -p "$ZIPFILE" super.img.xz | $XZCAT > "$SUPER_DEV" || abort "Failed flashing super.img.xz!"
 else
-    abort "super.img.xz not found inside ZIP!"
+    abort "Neither super.img.gz nor super.img.xz found inside OTA ZIP!"
 fi
 
 ui_print "- Flashing SM-P615 Linux 4.14 kernel & ramdisk (boot.img)..."
@@ -96,7 +118,7 @@ rm -rf "$TMPDIR"
 
 ui_print "================================================"
 ui_print "  Flash verified & complete!"
-ui_print "  FIRST FLASH FROM STOCK: Wipe -> Format Data -> yes"
-ui_print "  First boot takes ~4-7 min while ART compiles."
+ui_print "  UPDATES: Do NOT wipe data (notes & apps stay!)"
+ui_print "  FIRST FLASH FROM STOCK: Format Data -> yes"
 ui_print "================================================"
 exit 0

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.p615.softwareupdate"
-    android:versionCode="1"
-    android:versionName="8.0.1">
+    package="com.wssyncmldm"
+    android:versionCode="2"
+    android:versionName="9.0.1">
 
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="36" />
 
@@ -10,7 +10,6 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REBOOT" />
     <uses-permission android:name="android.permission.RECOVERY" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
@@ -20,8 +19,9 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false">
 
+        <!-- Main Software Update UI (App Drawer + Settings Search + System Update Intent) -->
         <activity
-            android:name=".MainActivity"
+            android:name="com.wssyncmldm.MainActivity"
             android:exported="true"
             android:label="@string/app_name"
             android:launchMode="singleTop">
@@ -30,9 +30,42 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <intent-filter>
+                <action android:name="sec.fota.action.SOFTWARE_UPDATE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.settings.SYSTEM_UPDATE_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="com.p615.softwareupdate.ACTION_CHECK_UPDATE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Native Samsung SecSettings entry: Settings -> Software update -> Download and install -->
+        <activity-alias
+            android:name="com.wssyncmldm.UserInitEntryActivity"
+            android:targetActivity="com.wssyncmldm.MainActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="sec.fota.action.SOFTWARE_UPDATE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Native Samsung SecSettings entry: Settings -> Software update -> Last update -->
+        <activity-alias
+            android:name="com.wssyncmldm.LastUpdateActivity"
+            android:targetActivity="com.wssyncmldm.MainActivity"
+            android:exported="true"
+            android:label="@string/label_current" />
+
+        <!-- Read-only provider satisfying SecSettings content://com.wssyncmldm.ContentProvider/updatehistory -->
+        <provider
+            android:name="com.wssyncmldm.UpdateHistoryProvider"
+            android:authorities="com.wssyncmldm.ContentProvider"
+            android:exported="true" />
     </application>
 </manifest>

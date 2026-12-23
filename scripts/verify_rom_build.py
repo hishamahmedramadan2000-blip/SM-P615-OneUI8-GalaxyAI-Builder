@@ -42,7 +42,7 @@ class VerificationSuite:
     def render_report(self, stage: str) -> str:
         lines = [
             "========================================================================",
-            f"  SM-P615 One UI 8.0 + Galaxy AI Verification Report (stage: {stage})",
+            f"  SM-P615 One UI + Galaxy AI 14-Gate Verification Report (stage: {stage})",
             "========================================================================",
         ]
         for idx, (name, ok, detail) in enumerate(self.results, 1):
@@ -208,6 +208,25 @@ def run_tree_checks(suite: VerificationSuite, firm_dir: pathlib.Path) -> None:
         f"privapp_xml_valid={xml_ok}, leftover_bloat={leftover_bloat or 'NONE'}, incompatible_hw_npu_libs={bad_npu or 'NONE'}",
     )
 
+    # Gate 7 (Tree): Settings-integrated Software Update APK (com.wssyncmldm) & OTA channel props
+    ota_apk = sys_root / "priv-app" / "P615SoftwareUpdate" / "P615SoftwareUpdate.apk"
+    ota_apk_ok, ota_apk_msg = verify_dex_jar(ota_apk)
+    ota_perm_xml = perm_dir / "privapp-permissions-com.wssyncmldm-p615.xml"
+    ota_perm_ok = False
+    if ota_perm_xml.is_file():
+        try:
+            ET.parse(ota_perm_xml)
+            ota_perm_ok = True
+        except Exception:
+            ota_perm_ok = False
+    ota_url_prop = sprops.get("ro.p615.ota.url", "")
+    stock_fota_absent = not (sys_root / "priv-app" / "FotaAgent").exists()
+    suite.check(
+        "Gate 07: Settings-integrated Software Update APK (com.wssyncmldm) & OTA props",
+        ota_apk_ok and ota_perm_ok and ota_url_prop.startswith("https://") and stock_fota_absent,
+        f"apk={ota_apk_msg}, perm_xml={ota_perm_ok}, ota_url={ota_url_prop or 'MISSING'}, stock_fota_replaced={stock_fota_absent}",
+    )
+
 
 def inspect_fs_magic(img_path: pathlib.Path) -> str:
     if not img_path.is_file() or img_path.stat().st_size < 4096:
@@ -261,13 +280,13 @@ def run_final_checks(suite: VerificationSuite, out_dir: pathlib.Path, expected_f
             total_img_bytes += ip.stat().st_size
 
     suite.check(
-        "Gate 07: Partition filesystem headers & total budget",
+        "Gate 08: Partition filesystem headers & total budget",
         not part_errors and total_img_bytes <= GROUP_MAX_BYTES,
         f"used={total_img_bytes:,}/{GROUP_MAX_BYTES:,} bytes ({total_img_bytes / (1024**3):.2f} GiB)"
         + ("" if not part_errors else f"; errors={part_errors}"),
     )
 
-    # Gate 8: Ramdisk & Vendor fstab.exynos9611 parity (including /system_ext!)
+    # Gate 9: Ramdisk & Vendor fstab.exynos9611 parity (including /system_ext!)
     rfstab = parse_fstab_mounts(out_dir / "verified_ramdisk_fstab.exynos9611")
     vfstab = parse_fstab_mounts(out_dir / "verified_vendor_fstab.exynos9611")
     fstab_ok = (
@@ -283,23 +302,23 @@ def run_final_checks(suite: VerificationSuite, out_dir: pathlib.Path, expected_f
         and (("/system_ext" in vfstab) == has_sext_img)
     )
     suite.check(
-        "Gate 08: Ramdisk & Vendor fstab.exynos9611 synchronization",
+        "Gate 09: Ramdisk & Vendor fstab.exynos9611 synchronization",
         fstab_ok,
         f"separate_system_ext={has_sext_img}, ramdisk={rfstab}, vendor={vfstab}",
     )
 
-    # Gate 9: Precompiled SELinux policy & Vendor LTE RIL library
+    # Gate 10: Precompiled SELinux policy & Vendor LTE RIL library
     sepol = out_dir / "verified_precompiled_sepolicy"
     ril_marker = out_dir / "verified_vendor_ril.txt"
     sepol_ok = sepol.is_file() and sepol.stat().st_size > 100_000
     ril_ok = ril_marker.is_file() and "PRESENT" in ril_marker.read_text(encoding="utf-8")
     suite.check(
-        "Gate 09: SELinux precompiled_sepolicy & SM-P615 libsec-ril",
+        "Gate 10: SELinux precompiled_sepolicy & SM-P615 libsec-ril",
         sepol_ok and ril_ok,
         f"sepolicy_bytes={sepol.stat().st_size if sepol.is_file() else 0}, libsec_ril={ril_ok}",
     )
 
-    # Gate 10: boot.img, dtbo.img & vbmeta_disabled.img binary headers
+    # Gate 11: boot.img, dtbo.img & vbmeta_disabled.img binary headers
     boot_p = out_dir / "boot.img"
     dtbo_p = out_dir / "dtbo.img"
     vbm_p = out_dir / "vbmeta_disabled.img"
@@ -318,24 +337,26 @@ def run_final_checks(suite: VerificationSuite, out_dir: pathlib.Path, expected_f
     vbm_bytes = vbm_p.read_bytes() if vbm_p.is_file() else b""
     vbm_ok = len(vbm_bytes) == 65536 and vbm_bytes[:4] == b"AVB0" and struct.unpack_from(">I", vbm_bytes, 120)[0] == 0
     suite.check(
-        "Gate 10: boot.img, dtbo.img & AVB0 vbmeta binary headers",
+        "Gate 11: boot.img, dtbo.img & AVB0 vbmeta binary headers",
         boot_ok and dtbo_ok and vbm_ok,
         f"boot_ok={boot_ok}, dtbo_ok={dtbo_ok}, vbmeta_avb0_ok={vbm_ok}",
     )
 
-    # Gate 11: Raw super.img size gate
+    # Gate 12: Raw super.img size gate
     super_sz_file = out_dir / "verified_super_raw_size.txt"
     super_sz = int(super_sz_file.read_text().strip()) if super_sz_file.is_file() else 0
     suite.check(
-        "Gate 11: SM-P615 super.img physical ceiling (<= 6,585,057,280 B)",
+        "Gate 12: SM-P615 super.img physical ceiling (<= 6,585,057,280 B)",
         0 < super_sz <= SUPER_MAX_BYTES,
         f"super_raw_bytes={super_sz:,} / {SUPER_MAX_BYTES:,}",
     )
 
-    # Gate 12: Flashable TWRP ZIP structure & UNIX LF update-binary
-    zip_p = out_dir / "OneUI8-GalaxyAI-SM-P615-TWRP.zip"
+    # Gate 13: Universal Recovery OTA ZIP structure, gzip/xz magic & UNIX LF update-binary
+    zip_p = out_dir / "OneUI-GalaxyAI-SM-P615-OTA.zip"
+    if not zip_p.is_file():
+        zip_p = out_dir / "OneUI8-GalaxyAI-SM-P615-TWRP.zip"
     zip_ok = False
-    zip_detail = "Missing OneUI8-GalaxyAI-SM-P615-TWRP.zip"
+    zip_detail = "Missing OneUI-GalaxyAI-SM-P615-OTA.zip"
     if zip_p.is_file():
         try:
             with zipfile.ZipFile(zip_p, "r") as zf:
@@ -343,35 +364,45 @@ def run_final_checks(suite: VerificationSuite, out_dir: pathlib.Path, expected_f
                 req_entries = {
                     "META-INF/com/google/android/update-binary",
                     "META-INF/com/google/android/updater-script",
-                    "super.img.xz",
                     "boot.img",
                     "dtbo.img",
                     "vbmeta_disabled.img",
                 }
                 missing = req_entries - names
+                super_entry = "super.img.gz" if "super.img.gz" in names else ("super.img.xz" if "super.img.xz" in names else "")
+                if not super_entry:
+                    missing.add("super.img.gz")
+                super_magic_ok = False
+                if super_entry == "super.img.gz":
+                    with zf.open(super_entry) as sf:
+                        super_magic_ok = sf.read(2) == b"\x1f\x8b"
+                elif super_entry == "super.img.xz":
+                    with zf.open(super_entry) as sf:
+                        super_magic_ok = sf.read(6) == b"\xfd7zXZ\x00"
                 ub_bytes = zf.read("META-INF/com/google/android/update-binary") if not missing else b"\r\n"
                 has_crlf = b"\r\n" in ub_bytes
                 has_model_guard = b"gta4xl" in ub_bytes and b"P615*" in ub_bytes
-                zip_ok = not missing and not has_crlf and has_model_guard
+                zip_ok = not missing and super_magic_ok and not has_crlf and has_model_guard
                 zip_detail = (
-                    f"size={zip_p.stat().st_size:,} B, missing={sorted(missing) or 'NONE'}, "
-                    f"unix_lf={not has_crlf}, p615_guard={has_model_guard}"
+                    f"file={zip_p.name}, size={zip_p.stat().st_size:,} B, payload={super_entry} (magic={super_magic_ok}), "
+                    f"missing={sorted(missing) or 'NONE'}, unix_lf={not has_crlf}, p615_guard={has_model_guard}"
                 )
         except Exception as exc:
             zip_detail = f"ZIP corrupt: {exc}"
-    suite.check("Gate 12: TWRP flashable ZIP & SM-P615 model guard", zip_ok, zip_detail)
+    suite.check("Gate 13: Universal Recovery OTA ZIP & SM-P615 model guard", zip_ok, zip_detail)
 
-    # Gate 13: 1-Click Odin AP .tar structure & LZ4 stream entries
-    odin_p = out_dir / "AP_OneUI8_GalaxyAI_SM-P615_Odin.tar"
+    # Gate 14: 1-Click Odin AP .tar structure & LZ4 stream entries
+    odin_p = out_dir / "AP_OneUI_GalaxyAI_SM-P615_Odin.tar"
+    if not odin_p.is_file():
+        odin_p = out_dir / "AP_OneUI8_GalaxyAI_SM-P615_Odin.tar"
     odin_ok = False
-    odin_detail = "Missing AP_OneUI8_GalaxyAI_SM-P615_Odin.tar"
+    odin_detail = "Missing AP_OneUI_GalaxyAI_SM-P615_Odin.tar"
     if odin_p.is_file():
         try:
             with tarfile.open(odin_p, "r") as tf:
                 tnames = set(tf.getnames())
                 req_tar = {"boot.img.lz4", "dtbo.img.lz4", "vbmeta.img.lz4", "super.img.lz4"}
                 missing_tar = req_tar - tnames
-                # Check LZ4 frame magic (0x184D2204 little-endian) on each required entry
                 lz4_ok = True
                 for en in req_tar & tnames:
                     ef = tf.extractfile(en)
@@ -380,12 +411,12 @@ def run_final_checks(suite: VerificationSuite, out_dir: pathlib.Path, expected_f
                         lz4_ok = False
                 odin_ok = not missing_tar and lz4_ok
                 odin_detail = (
-                    f"size={odin_p.stat().st_size:,} B, entries={sorted(tnames)}, "
+                    f"file={odin_p.name}, size={odin_p.stat().st_size:,} B, entries={sorted(tnames)}, "
                     f"missing={sorted(missing_tar) or 'NONE'}, lz4_frame_magic={lz4_ok}"
                 )
         except Exception as exc:
             odin_detail = f"TAR corrupt: {exc}"
-    suite.check("Gate 13: 1-Click Odin AP .tar & LZ4 frame headers", odin_ok, odin_detail)
+    suite.check("Gate 14: 1-Click Odin AP .tar & LZ4 frame headers", odin_ok, odin_detail)
 
 
 def main() -> int:

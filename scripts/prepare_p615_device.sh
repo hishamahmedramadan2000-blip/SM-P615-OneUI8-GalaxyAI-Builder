@@ -174,6 +174,7 @@ if [ -f "${QUANTUM_DIR}/scripts/debloat.sh" ]; then
         AirCommand AirGlance AirReadingGlass LiveDrawing SmartCapture \
         SamsungNotes Notes40 Handwriting SamsungMessages \
         IntelligenceService AiCore AICore SmartCore PersonalDataCore \
+        SamsungCoreServices Moneta LiveTranscribe SmartEye SketchBook UnifiedWFC \
         SmartSuggestions SamsungSmartSuggestions WritingToolkit DrawingAssist \
         Interpreter BixbyInterpreter VisionIntelligence3.7 BixbyVisionFramework3.5 \
         SumeNNService vexfwk_service AuthFramework SPPPushClient \

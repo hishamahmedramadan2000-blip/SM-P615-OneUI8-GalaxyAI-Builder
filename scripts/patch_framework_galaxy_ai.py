@@ -79,6 +79,26 @@ GALAXY_AI_PROPS_HOOK_SMALI = r""".class public final Lio/p615/galaxyai/GalaxyAiP
     move-result v1
     if-nez v1, :cond_allow
 
+    const-string v1, "com.samsung.android.ai"
+    invoke-virtual {p0, v1}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :cond_allow
+
+    const-string v1, "com.samsung.android.scs"
+    invoke-virtual {p0, v1}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :cond_allow
+
+    const-string v1, "com.samsung.android.moneta"
+    invoke-virtual {p0, v1}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :cond_allow
+
+    const-string v1, "com.samsung.android.settings.intelligence"
+    invoke-virtual {p0, v1}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+    move-result v1
+    if-nez v1, :cond_allow
+
     const-string v1, "com.google.android.aicore"
     invoke-virtual {p0, v1}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
     move-result v1

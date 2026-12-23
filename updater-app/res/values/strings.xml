@@ -5,13 +5,24 @@
     <string name="btn_download_install">Download and install</string>
     <string name="btn_download_now">Download</string>
     <string name="btn_install_now">Install now (Reboot to Recovery)</string>
+    <string name="btn_reboot_now">Reboot now</string>
+    <string name="btn_later">Later</string>
     <string name="status_idle">Tap "Download and install" to check your dedicated SM-P615 One UI update server.</string>
     <string name="status_checking">Checking for updates…</string>
     <string name="status_up_to_date">Your software is up to date.</string>
+    <string name="status_up_to_date_detail">Latest channel build #%1$d (%2$s)</string>
     <string name="status_available">Software update available</string>
+    <string name="status_available_detail">%1$s • Security patch: %2$s (%3$d MB)</string>
     <string name="status_downloading">Downloading update package…</string>
+    <string name="status_part_progress">%1$s (Part %2$d/%3$d)</string>
     <string name="status_verifying">Verifying SHA-256 integrity…</string>
     <string name="status_ready">Verified and ready! Tap "Install now" to reboot into Recovery and flash without wiping data.</string>
-    <string name="label_current">Current version</string>
+    <string name="label_current">Last update &amp; current version</string>
     <string name="label_whats_new">What\'s new</string>
+    <string name="device_summary_format">• Device: Galaxy Tab S6 Lite LTE (SM-P615)\n• One UI version: %1$s\n• Android version: %2$s\n• Build ID: %3$s\n• Security patch: %4$s\n• Port Base: %5$s\n• Channel Build #: %6$s</string>
+    <string name="error_server_format">Could not reach update server: %1$s</string>
+    <string name="error_download_title">Download failed</string>
+    <string name="error_sha_mismatch">SHA-256 checksum mismatch! File deleted for safety.</string>
+    <string name="dialog_recovery_message">Saved to Download/SoftwareUpdate/SM-P615-OneUI-Update.zip.\n\n• TWRP/OrangeFox: Install → Download/SoftwareUpdate/SM-P615-OneUI-Update.zip\n• LineageOS Recovery: Copy to microSD → Apply update → Choose from SD card (or ADB sideload)\n\nDo NOT wipe Data — all your Samsung Notes and apps stay safe.</string>
+    <string name="toast_manual_recovery">Reboot manually into Recovery (Power + Vol Up) to flash SM-P615-OneUI-Update.zip.</string>
 </resources>

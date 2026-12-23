@@ -215,6 +215,7 @@ def test_smali_patcher_and_dex_verifier(tmp: pathlib.Path, target_firm: pathlib.
     assert_true("smali_classes7" in res_fw["hook_smali"], f"Expected dedicated smali_classes7 dex dir: {res_fw}")
     hook_txt = pathlib.Path(res_fw["hook_smali"]).read_text(encoding="utf-8")
     assert_true('"SM-X716B"' in hook_txt and '"com.samsung.android.app.notes"' in hook_txt, "Hook target missing")
+    assert_true('"com.samsung.android.scs"' in hook_txt and '"com.samsung.android.moneta"' in hook_txt, "Core AI service hook missing")
     assert_true("sSpoofFlagshipTablet:Z = false" not in hook_txt, "Invalid non-final smali field initializer found!")
     sem_patched = (fw_decomp / "smali_classes3/android/os/SemSystemProperties.smali").read_text(encoding="utf-8")
     assert_true(
@@ -292,7 +293,25 @@ def test_full_12_gate_verification_suite(tmp: pathlib.Path, target_firm: pathlib
     apex_dir.mkdir(parents=True, exist_ok=True)
     (apex_dir / "com.android.vndk.v33.apex").write_bytes(b"\x00" * 1_100_000)
 
-    # Stage 1: Tree Verification Gate MUST PASS
+    # Install mock Settings-integrated P615SoftwareUpdate.apk (com.wssyncmldm) & OTA props for Gate 07
+    ota_apk_mock = tmp / "mock_P615SoftwareUpdate.apk"
+    make_mock_apk(ota_apk_mock, "com.wssyncmldm", ["android.permission.REBOOT", "android.permission.RECOVERY"])
+    subprocess.run(
+        [
+            "bash",
+            str(SCRIPTS_DIR / "build_ota_updater_apk.sh"),
+            "--install",
+            str(ota_apk_mock),
+            str(target_firm),
+            "hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder",
+            "5",
+            "SM-X716B + SM-X716B AI",
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    # Stage 1: Tree Verification Gate MUST PASS (7/7)
     s1 = verifier.VerificationSuite()
     verifier.run_tree_checks(s1, target_firm)
     assert_true(s1.all_passed, f"Stage 1 tree checks failed:\n{s1.render_report('tree')}")
@@ -340,10 +359,10 @@ def test_full_12_gate_verification_suite(tmp: pathlib.Path, target_firm: pathlib
 
     ub_path = BUILDER_DIR / "template/META-INF/com/google/android/update-binary"
     us_path = BUILDER_DIR / "template/META-INF/com/google/android/updater-script"
-    with zipfile.ZipFile(out_dir / "OneUI8-GalaxyAI-SM-P615-TWRP.zip", "w") as zf:
+    with zipfile.ZipFile(out_dir / "OneUI-GalaxyAI-SM-P615-OTA.zip", "w") as zf:
         zf.write(ub_path, "META-INF/com/google/android/update-binary")
         zf.write(us_path, "META-INF/com/google/android/updater-script")
-        zf.writestr("super.img.xz", b"\xfd7zXZ\x00")
+        zf.writestr("super.img.gz", b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03")
         zf.write(out_dir / "boot.img", "boot.img")
         zf.write(out_dir / "dtbo.img", "dtbo.img")
         zf.write(out_dir / "vbmeta_disabled.img", "vbmeta_disabled.img")
@@ -353,7 +372,7 @@ def test_full_12_gate_verification_suite(tmp: pathlib.Path, target_firm: pathlib
     lz4_stage.mkdir(parents=True)
     for ename in ("boot.img.lz4", "dtbo.img.lz4", "vbmeta.img.lz4", "recovery.img.lz4", "super.img.lz4"):
         (lz4_stage / ename).write_bytes(b"\x04\x22\x4d\x18" + b"\x68\x40\x00" + b"\x00" * 64)
-    with tarfile.open(out_dir / "AP_OneUI8_GalaxyAI_SM-P615_Odin.tar", "w", format=tarfile.USTAR_FORMAT) as tf:
+    with tarfile.open(out_dir / "AP_OneUI_GalaxyAI_SM-P615_Odin.tar", "w", format=tarfile.USTAR_FORMAT) as tf:
         for ename in ("boot.img.lz4", "dtbo.img.lz4", "vbmeta.img.lz4", "recovery.img.lz4", "super.img.lz4"):
             tf.add(lz4_stage / ename, arcname=ename)
 
@@ -368,7 +387,7 @@ def test_full_12_gate_verification_suite(tmp: pathlib.Path, target_firm: pathlib
     verifier.run_final_checks(s_neg, out_dir, "erofs")
     assert_true(not s_neg.all_passed, "Fault-injection failed: missing /system_ext in fstab was not caught!")
 
-    print("[PASS] All 12 verification gates (plus negative fault-injection check) verified end-to-end")
+    print("[PASS] All 14 verification gates (plus negative fault-injection check) verified end-to-end")
 
 
 def test_cil_cleaner_android17_policycaps(tmp: pathlib.Path) -> None:
@@ -408,10 +427,14 @@ def test_cil_cleaner_android17_policycaps(tmp: pathlib.Path) -> None:
     assert_true("heatmap_default" not in cleaned, "heatmap_default was NOT stripped!")
     assert_true("(allow init system_file (file (read)))" in cleaned, "Valid allow rule lost!")
 
-    # Verify native OTA updater supports multi-part GitHub Releases (>2GiB safe)
-    updater_java = (BUILDER_DIR / "updater-app/src/com/p615/softwareupdate/MainActivity.java").read_text(encoding="utf-8")
-    assert_true("downloadParts" in updater_java and "openFollowingRedirects" in updater_java, "Multi-part OTA missing!")
-    print("[PASS] Android 17 SELinux CIL policycap cleaner & multi-part OTA updater verified")
+    # Verify Settings-integrated native OTA updater (com.wssyncmldm + MediaStore.Downloads + multi-part OTA)
+    manifest_xml = (BUILDER_DIR / "updater-app/AndroidManifest.xml").read_text(encoding="utf-8")
+    assert_true('package="com.wssyncmldm"' in manifest_xml, "Missing com.wssyncmldm Settings package!")
+    assert_true("UserInitEntryActivity" in manifest_xml and "LastUpdateActivity" in manifest_xml, "Missing SecSettings aliases!")
+    assert_true("sec.fota.action.SOFTWARE_UPDATE" in manifest_xml, "Missing Samsung FOTA Settings intent!")
+    updater_java = (BUILDER_DIR / "updater-app/src/com/wssyncmldm/MainActivity.java").read_text(encoding="utf-8")
+    assert_true("downloadParts" in updater_java and "MediaStore.Downloads" in updater_java, "Scoped Storage or multi-part OTA missing!")
+    print("[PASS] Android 17 SELinux CIL cleaner & Settings-integrated MediaStore OTA updater verified")
 
 
 def main() -> int:

@@ -132,9 +132,11 @@ def main() -> int:
         print("Error: GH_TOKEN or GITHUB_TOKEN must be set.", file=sys.stderr)
         return 1
 
-    ota_zip = args.out_dir / "OneUI8-GalaxyAI-SM-P615-TWRP.zip"
+    ota_zip = args.out_dir / "OneUI-GalaxyAI-SM-P615-OTA.zip"
     if not ota_zip.is_file():
-        print(f"Error: Missing OTA zip at {ota_zip}", file=sys.stderr)
+        ota_zip = args.out_dir / "OneUI8-GalaxyAI-SM-P615-TWRP.zip"
+    if not ota_zip.is_file():
+        print(f"Error: Missing OTA zip in {args.out_dir}", file=sys.stderr)
         return 1
 
     ota_size_bytes = ota_zip.stat().st_size
@@ -158,9 +160,9 @@ def main() -> int:
         f"- **System:** One UI {oneui_str} (Android {args.android_version})\n"
         f"- **Base + Galaxy AI:** `{args.target_device}` (`{args.build_id}`) + `{args.ai_donor}` Native Flagship Galaxy AI (Note Assist)\n"
         f"- **Security Patch:** `{args.security_patch}`\n"
-        f"- **Verification:** **13/13 Hard CI Gates PASSED (0 Errors)**\n"
+        f"- **Verification:** **14/14 Hard CI Gates PASSED (0 Errors)**\n"
         f"- **4GB RAM / 64GB Storage:** 75+ Samsung & trial bloatware apps removed; EROFS fits cleanly inside `6.13 GB` super\n"
-        f"- **On-Device Updates:** Open the built-in **Software update / تحديث البرنامج** app on your tablet to download, reassemble, verify `SHA-256`, and dirty-flash without wiping data.\n"
+        f"- **On-Device Updates:** Integrated directly in **Settings → Software update (`الإعدادات ← تحديث البرنامج`)** — downloads, reassembles, verifies `SHA-256`, and dirty-flashes without wiping data.\n"
     )
 
     code, rel = gh_api(
@@ -225,7 +227,8 @@ def main() -> int:
             f"- Base: {args.target_device} ({args.build_id}) + {args.ai_donor} Galaxy AI (Note Assist)\n"
             f"- One UI {oneui_str} (Android {args.android_version}) • Security Patch {args.security_patch}\n"
             f"- 75+ Samsung & trial bloatware apps removed for 4GB RAM / 64GB smoothness\n"
-            f"- Verified 13/13 CI gates (Zero errors)"
+            f"- Software update integrated in Settings (com.wssyncmldm) + Android 17 MediaStore OTA\n"
+            f"- Verified 14/14 CI gates (Zero errors)"
         ),
     }
     args.ota_json.write_text(json.dumps(ota_data, indent=2) + "\n", encoding="utf-8")

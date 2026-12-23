@@ -108,7 +108,7 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update -yq
           sudo apt-get install -yq --no-install-recommends \
-            p7zip-full lz4 erofs-utils android-sdk-libsparse-utils aapt \
+            p7zip-full lz4 pigz erofs-utils android-sdk-libsparse-utils aapt \
             e2fsprogs secilc attr xz-utils zip unzip curl wget jq bc bison flex \
             libssl-dev libelf-dev clang lld llvm gcc-aarch64-linux-gnu \
             gcc-arm-linux-gnueabi python3 python3-pip openjdk-17-jre-headless
@@ -387,7 +387,7 @@ jobs:
               "$OUT_DIR" \
               "$OUTPUT_FILESYSTEM"
 
-            # HARD VERIFICATION GATE (Stage 2: Final 13/13)
+            # HARD VERIFICATION GATE (Stage 2: Final 14/14)
             python3 "$BUILDER_DIR/scripts/verify_rom_build.py" \
               --stage final \
               --out-dir "$OUT_DIR" \
@@ -410,11 +410,11 @@ jobs:
       - name: Upload Verified SM-P615 One UI + Galaxy AI ROM Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: OneUI8-GalaxyAI-SM-P615-Verified
+          name: SM-P615-OneUI-GalaxyAI-Verified
           path: |
-            ${{ env.OUT_DIR }}/AP_OneUI8_GalaxyAI_SM-P615_Odin.tar
+            ${{ env.OUT_DIR }}/AP_OneUI_GalaxyAI_SM-P615_Odin.tar
             ${{ env.OUT_DIR }}/SM-P615-Odin-Recovery-Kit.tar
-            ${{ env.OUT_DIR }}/OneUI8-GalaxyAI-SM-P615-TWRP.zip
+            ${{ env.OUT_DIR }}/OneUI-GalaxyAI-SM-P615-OTA.zip
             ${{ env.OUT_DIR }}/VERIFICATION_REPORT.txt
             ${{ env.OUT_DIR }}/SHA256SUMS.txt
             ${{ env.OUT_DIR }}/galaxy_ai_transplant_report.json
@@ -427,7 +427,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="p615-oneui-r${{ github.run_number }}"
+          OUI_RAW="${DETECTED_ONEUI:-90000}"
+          OUI_STR="$((OUI_RAW / 10000)).$(((OUI_RAW % 10000) / 100))"
+          TAG="SM-P615-OneUI${OUI_STR}-A${DETECTED_ANDROID:-17}-b${{ github.run_number }}"
           python3 "$BUILDER_DIR/scripts/publish_ota_release.py" \
             --repo "${{ github.repository }}" \
             --tag "$TAG" \
@@ -435,7 +437,7 @@ jobs:
             --ota-json "$BUILDER_DIR/ota.json" \
             --version-code "${{ github.run_number }}" \
             --android-version "${DETECTED_ANDROID:-17}" \
-            --oneui-raw "${DETECTED_ONEUI:-90000}" \
+            --oneui-raw "$OUI_RAW" \
             --security-patch "${DETECTED_SEC_PATCH:-2026-12-05}" \
             --build-id "${DETECTED_BUILD_V:-OneUI9}" \
             --target-device "${TARGET_DEVICE}" \

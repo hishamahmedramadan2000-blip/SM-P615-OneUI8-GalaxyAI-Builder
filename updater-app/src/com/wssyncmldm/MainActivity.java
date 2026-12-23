@@ -1,18 +1,22 @@
-package com.p615.softwareupdate;
+package com.wssyncmldm;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.MediaStore;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -29,10 +33,9 @@ import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -43,14 +46,21 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Samsung One UI 8-styled Dedicated Software Update App for Galaxy Tab S6 Lite LTE (SM-P615).
- * Checks user's personal GitHub ota.json on-demand (no daily/monthly spam), verifies SHA-256,
- * downloads verified OTA ZIP directly on tablet, and reboots straight into Recovery for dirty-flash.
+ * Native Samsung One UI Settings-Integrated Dedicated Software Update App (SM-P615).
+ *
+ * - Integrates directly into Settings -> Software update via com.wssyncmldm aliases.
+ * - Uses Android 10-17 Scoped Storage (MediaStore.Downloads) so zero storage permissions
+ *   or EACCES failures can ever occur on Android 16/17.
+ * - Seamlessly downloads multi-part GitHub Release chunks, reassembles them into
+ *   Download/SoftwareUpdate/SM-P615-OneUI-Update.zip, and verifies exact SHA-256.
+ * - 100% localized in Arabic and English.
  */
 public class MainActivity extends Activity {
 
     private static final String DEFAULT_OTA_URL =
             "https://raw.githubusercontent.com/__GITHUB_REPO__/main/ota.json";
+    private static final String OTA_FILE_NAME = "SM-P615-OneUI-Update.zip";
+    private static final String OTA_REL_DIR = Environment.DIRECTORY_DOWNLOADS + "/SoftwareUpdate/";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -66,7 +76,7 @@ public class MainActivity extends Activity {
     private long pendingTotalBytes = 0L;
     private String pendingSha256 = "";
     private String pendingVersionName = "";
-    private File verifiedZipFile = null;
+    private Uri verifiedZipUri = null;
 
     private String getSysProp(String key, String fallback) {
         try {
@@ -127,7 +137,7 @@ public class MainActivity extends Activity {
         sub.setPadding(0, dp(4), 0, dp(22));
         root.addView(sub);
 
-        // Status Card (Samsung One UI 26dp rounded card)
+        // Status Card (Samsung One UI 24dp rounded card)
         LinearLayout statusCard = new LinearLayout(this);
         statusCard.setOrientation(LinearLayout.VERTICAL);
         statusCard.setBackground(roundedBox(cardColor, 24));
@@ -178,7 +188,6 @@ public class MainActivity extends Activity {
         root.addView(statusCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Spacer
         View spacer = new View(this);
         root.addView(spacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16)));
 
@@ -206,10 +215,18 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(scroll);
+
+        // If launched directly from Settings -> Software update -> Download and install, auto-check!
+        if (getIntent() != null && getIntent().getComponent() != null) {
+            String cls = getIntent().getComponent().getClassName();
+            if (cls != null && cls.endsWith("UserInitEntryActivity")) {
+                checkForUpdate();
+            }
+        }
     }
 
     private String buildCurrentDeviceSummary() {
-        String oneUiRaw = getSysProp("ro.build.version.oneui", "80000");
+        String oneUiRaw = getSysProp("ro.build.version.oneui", "90000");
         String oneUiHuman = oneUiRaw;
         try {
             int n = Integer.parseInt(oneUiRaw);
@@ -218,17 +235,18 @@ public class MainActivity extends Activity {
         }
         String otaCode = getSysProp("ro.p615.ota.version_code", "1");
         String baseDev = getSysProp("ro.p615.ota.base_device", "SM-X716B + Galaxy AI");
-        return "• Device: Galaxy Tab S6 Lite LTE (SM-P615)\n"
-                + "• One UI version: " + oneUiHuman + "\n"
-                + "• Android version: " + Build.VERSION.RELEASE + "\n"
-                + "• Build ID: " + Build.DISPLAY + "\n"
-                + "• Security patch: " + Build.VERSION.SECURITY_PATCH + "\n"
-                + "• Port Base: " + baseDev + "\n"
-                + "• Channel Build #: " + otaCode;
+        return getString(
+                R.string.device_summary_format,
+                oneUiHuman,
+                Build.VERSION.RELEASE,
+                Build.DISPLAY,
+                Build.VERSION.SECURITY_PATCH,
+                baseDev,
+                otaCode);
     }
 
     private void onPrimaryClicked() {
-        if (verifiedZipFile != null && verifiedZipFile.exists()) {
+        if (verifiedZipUri != null) {
             confirmRebootToRecovery();
         } else if (!pendingDownloadParts.isEmpty()) {
             startDownload();
@@ -245,29 +263,23 @@ public class MainActivity extends Activity {
         tvStatusBody.setText("");
 
         final String otaUrl = getSysProp("ro.p615.ota.url", DEFAULT_OTA_URL);
-        final int currentCode;
         int parsed = 1;
         try {
             parsed = Integer.parseInt(getSysProp("ro.p615.ota.version_code", "1"));
         } catch (Exception ignored) {
         }
-        currentCode = parsed;
+        final int currentCode = parsed;
 
         executor.execute(() -> {
             try {
-                HttpURLConnection conn = (HttpURLConnection) new URL(otaUrl).openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/1.0");
-                int code = conn.getResponseCode();
-                if (code != 200) {
-                    throw new Exception("HTTP " + code);
-                }
-                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                HttpURLConnection conn = openFollowingRedirects(otaUrl);
                 StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-                br.close();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                } finally {
+                    conn.disconnect();
+                }
 
                 JSONObject obj = new JSONObject(sb.toString());
                 int remoteCode = obj.optInt("versionCode", 0);
@@ -300,15 +312,17 @@ public class MainActivity extends Activity {
                         pendingSha256 = sha;
                         pendingVersionName = vName;
                         tvStatusTitle.setText(getString(R.string.status_available));
-                        tvStatusBody.setText(vName + " • Security patch: " + secPatch
-                                + (sizeMb > 0 ? " (" + sizeMb + " MB)" : ""));
+                        tvStatusBody.setText(getString(
+                                R.string.status_available_detail, vName, secPatch, sizeMb));
                         tvWhatsNew.setText(getString(R.string.label_whats_new) + ":\n" + notes);
                         tvWhatsNew.setVisibility(View.VISIBLE);
                         btnPrimary.setText(getString(R.string.btn_download_now));
                     } else {
                         tvStatusTitle.setText(getString(R.string.status_up_to_date));
-                        tvStatusBody.setText("Latest channel build #" + Math.max(remoteCode, currentCode)
-                                + " (" + vName + ")");
+                        tvStatusBody.setText(getString(
+                                R.string.status_up_to_date_detail,
+                                Math.max(remoteCode, currentCode),
+                                vName));
                         btnPrimary.setText(getString(R.string.btn_download_install));
                     }
                 });
@@ -317,7 +331,7 @@ public class MainActivity extends Activity {
                     progressBar.setVisibility(View.GONE);
                     btnPrimary.setEnabled(true);
                     tvStatusTitle.setText(getString(R.string.btn_download_install));
-                    tvStatusBody.setText("Could not reach update server: " + e.getMessage());
+                    tvStatusBody.setText(getString(R.string.error_server_format, e.getMessage()));
                 });
             }
         });
@@ -330,7 +344,7 @@ public class MainActivity extends Activity {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(45000);
-            conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/1.1");
+            conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/2.0");
             int code = conn.getResponseCode();
             if (code == HttpURLConnection.HTTP_MOVED_PERM
                     || code == HttpURLConnection.HTTP_MOVED_TEMP
@@ -338,17 +352,17 @@ public class MainActivity extends Activity {
                     || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
-                if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect location");
+                if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect");
                 current = new URL(new URL(current), loc).toString();
                 continue;
             }
             if (code != HttpURLConnection.HTTP_OK) {
                 conn.disconnect();
-                throw new Exception("HTTP " + code + " downloading OTA package");
+                throw new Exception("HTTP " + code);
             }
             return conn;
         }
-        throw new Exception("Too many redirects while downloading OTA package");
+        throw new Exception("Too many redirects");
     }
 
     private void startDownload() {
@@ -363,25 +377,42 @@ public class MainActivity extends Activity {
         final long expectedTotal = pendingTotalBytes;
 
         executor.execute(() -> {
-            File outFile = null;
+            ContentResolver cr = getContentResolver();
+            Uri targetUri = null;
             try {
-                File dir = new File(
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                        "SoftwareUpdate");
-                if (!dir.exists()) dir.mkdirs();
-                outFile = new File(dir, "SM-P615-OneUI-Update.zip");
+                // Remove any previous downloaded OTA zip in Download/SoftwareUpdate/ cleanly
+                cr.delete(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
+                                + MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                        new String[]{OTA_FILE_NAME, OTA_REL_DIR});
+
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, OTA_FILE_NAME);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, OTA_REL_DIR);
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+                targetUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (targetUri == null) {
+                    throw new Exception("MediaStore.Downloads insert returned null");
+                }
 
                 long total = expectedTotal;
                 long downloaded = 0;
                 int lastPct = -1;
 
-                try (FileOutputStream out = new FileOutputStream(outFile)) {
+                try (OutputStream out = cr.openOutputStream(targetUri, "w")) {
+                    if (out == null) throw new Exception("Cannot open download output stream");
                     for (int idx = 0; idx < partsToFetch.size(); idx++) {
                         final int partNum = idx + 1;
                         final int partCount = partsToFetch.size();
                         if (partCount > 1) {
-                            mainHandler.post(() -> tvStatusBody.setText(
-                                    pendingVersionName + " (Part " + partNum + "/" + partCount + ")"));
+                            mainHandler.post(() -> tvStatusBody.setText(getString(
+                                    R.string.status_part_progress,
+                                    pendingVersionName,
+                                    partNum,
+                                    partCount)));
                         }
                         HttpURLConnection conn = openFollowingRedirects(partsToFetch.get(idx));
                         try {
@@ -409,7 +440,13 @@ public class MainActivity extends Activity {
                             conn.disconnect();
                         }
                     }
+                    out.flush();
                 }
+
+                // Mark file finalized in MediaStore before SHA-256 verification
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                cr.update(targetUri, done, null, null);
 
                 if (!pendingSha256.isEmpty()) {
                     mainHandler.post(() -> {
@@ -417,7 +454,8 @@ public class MainActivity extends Activity {
                         tvStatusTitle.setText(getString(R.string.status_verifying));
                     });
                     MessageDigest md = MessageDigest.getInstance("SHA-256");
-                    try (FileInputStream fis = new FileInputStream(outFile)) {
+                    try (InputStream fis = cr.openInputStream(targetUri)) {
+                        if (fis == null) throw new Exception("Cannot read back downloaded OTA for SHA-256");
                         byte[] buf = new byte[65536];
                         int r;
                         while ((r = fis.read(buf)) != -1) md.update(buf, 0, r);
@@ -425,27 +463,31 @@ public class MainActivity extends Activity {
                     StringBuilder hex = new StringBuilder();
                     for (byte b : md.digest()) hex.append(String.format("%02x", b));
                     if (!hex.toString().equalsIgnoreCase(pendingSha256)) {
-                        outFile.delete();
-                        throw new SecurityException("SHA-256 checksum mismatch! Download aborted for safety.");
+                        cr.delete(targetUri, null, null);
+                        throw new SecurityException(getString(R.string.error_sha_mismatch));
                     }
                 }
 
-                verifiedZipFile = outFile;
-                final String savedPath = outFile.getAbsolutePath();
+                verifiedZipUri = targetUri;
                 mainHandler.post(() -> {
                     progressBar.setVisibility(View.GONE);
                     btnPrimary.setEnabled(true);
                     tvStatusTitle.setText(pendingVersionName);
                     tvStatusBody.setText(getString(R.string.status_ready)
-                            + "\nSaved: " + savedPath);
+                            + "\nDownload/SoftwareUpdate/" + OTA_FILE_NAME);
                     btnPrimary.setText(getString(R.string.btn_install_now));
                 });
             } catch (Exception e) {
-                if (outFile != null && outFile.exists()) outFile.delete();
+                if (targetUri != null) {
+                    try {
+                        cr.delete(targetUri, null, null);
+                    } catch (Throwable ignored) {
+                    }
+                }
                 mainHandler.post(() -> {
                     progressBar.setVisibility(View.GONE);
                     btnPrimary.setEnabled(true);
-                    tvStatusTitle.setText("Download failed");
+                    tvStatusTitle.setText(getString(R.string.error_download_title));
                     tvStatusBody.setText(e.getMessage());
                 });
             }
@@ -455,21 +497,16 @@ public class MainActivity extends Activity {
     private void confirmRebootToRecovery() {
         new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.btn_install_now))
-                .setMessage("Your tablet will reboot into Recovery. Select:\n"
-                        + "Install -> Download/SoftwareUpdate/SM-P615-OneUI-Update.zip\n"
-                        + "(Do NOT wipe Data — all your Samsung Notes and apps stay safe.)")
-                .setPositiveButton("Reboot Now", (d, w) -> {
+                .setMessage(getString(R.string.dialog_recovery_message))
+                .setPositiveButton(getString(R.string.btn_reboot_now), (d, w) -> {
                     try {
                         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
                         if (pm != null) pm.reboot("recovery");
                     } catch (Throwable t) {
-                        Toast.makeText(this,
-                                "Reboot manually into Recovery (Power + Vol Up) and flash "
-                                        + verifiedZipFile.getName(),
-                                Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, getString(R.string.toast_manual_recovery), Toast.LENGTH_LONG).show();
                     }
                 })
-                .setNegativeButton("Later", null)
+                .setNegativeButton(getString(R.string.btn_later), null)
                 .show();
     }
 }

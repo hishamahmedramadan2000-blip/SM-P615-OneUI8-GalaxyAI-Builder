@@ -5,13 +5,24 @@
     <string name="btn_download_install">تنزيل وتثبيت</string>
     <string name="btn_download_now">تنزيل التحديث</string>
     <string name="btn_install_now">التثبيت الآن (إعادة التشغيل للريكفري)</string>
+    <string name="btn_reboot_now">إعادة التشغيل الآن</string>
+    <string name="btn_later">لاحقاً</string>
     <string name="status_idle">اضغط «تنزيل وتثبيت» للتحقق من وجود إصدار أحدث مخصص لجهازك SM-P615.</string>
     <string name="status_checking">جارٍ التحقق من وجود تحديثات…</string>
     <string name="status_up_to_date">برنامجك محدّث إلى آخر إصدار.</string>
+    <string name="status_up_to_date_detail">آخر إصدار على القناة #%1$d (%2$s)</string>
     <string name="status_available">يتوفر تحديث جديد للبرنامج</string>
+    <string name="status_available_detail">%1$s • التحديث الأمني: %2$s (%3$d MB)</string>
     <string name="status_downloading">جارٍ تنزيل حزمة التحديث…</string>
+    <string name="status_part_progress">%1$s (الجزء %2$d من %3$d)</string>
     <string name="status_verifying">جارٍ فحص بصمة الأمان SHA-256…</string>
     <string name="status_ready">تم التحقق بنجاح! اضغط «التثبيت الآن» لإعادة التشغيل للريكفري وتثبيت التحديث بدون مسح بياناتك.</string>
-    <string name="label_current">الإصدار الحالي</string>
+    <string name="label_current">آخر تحديث والإصدار الحالي</string>
     <string name="label_whats_new">ما الجديد</string>
+    <string name="device_summary_format">• الجهاز: Galaxy Tab S6 Lite LTE (SM-P615)\n• إصدار One UI: %1$s\n• إصدار Android: %2$s\n• رقم الإصدار: %3$s\n• التحديث الأمني: %4$s\n• قاعدة البناء: %5$s\n• رقم التحديث على القناة: %6$s</string>
+    <string name="error_server_format">تعذر الاتصال بخادم التحديثات: %1$s</string>
+    <string name="error_download_title">فشل التنزيل</string>
+    <string name="error_sha_mismatch">عدم تطابق بصمة الأمان SHA-256! تم حذف الملف حفاظاً على جهازك.</string>
+    <string name="dialog_recovery_message">تم حفظ التحديث في: Download/SoftwareUpdate/SM-P615-OneUI-Update.zip\n\n• في TWRP/OrangeFox: اختر Install ← Download/SoftwareUpdate/SM-P615-OneUI-Update.zip\n• في LineageOS Recovery: انقله لكارت الذاكرة microSD ← Apply update ← Choose from SD card (أو عبر ADB sideload)\n\nلا تقم بمسح البيانات (Format Data) — ستبقى ملاحظاتك وتطبيقاتك كما هي تماماً.</string>
+    <string name="toast_manual_recovery">أعد التشغيل يدوياً للريكفري (الباور + رفع الصوت) لتثبيت SM-P615-OneUI-Update.zip.</string>
 </resources>
