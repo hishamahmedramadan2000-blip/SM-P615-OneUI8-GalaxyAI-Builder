@@ -1,0 +1,102 @@
+#!/sbin/sh
+# Verified TWRP / OrangeFox flasher script for Galaxy Tab S6 Lite LTE (SM-P615 / gta4xl)
+# Hard-blocks wrong models (e.g. SM-P610 / SM-P613 / SM-P619 / SM-P625) to prevent accidental bricks.
+
+OUTFD="$2"
+ZIPFILE="$3"
+
+ui_print() {
+    echo "ui_print $1" > /proc/self/fd/"$OUTFD"
+    echo "ui_print" > /proc/self/fd/"$OUTFD"
+}
+
+abort() {
+    ui_print "FATAL ERROR: $1"
+    exit 1
+}
+
+ui_print "================================================"
+ui_print "  One UI 8.0 + Galaxy AI (Note Assist) Edition"
+ui_print "  Target: Samsung Galaxy Tab S6 Lite LTE SM-P615"
+ui_print "================================================"
+
+DEVICE="$(getprop ro.product.device)"
+MODEL="$(getprop ro.product.model)"
+BOOTLOADER="$(getprop ro.boot.bootloader)"
+
+if [ -n "$DEVICE" ] && [ "$DEVICE" != "gta4xl" ] && [ "$DEVICE" != "gta4xlxx" ]; then
+    abort "Incompatible device '$DEVICE' (model '$MODEL'). This ROM is ONLY for SM-P615 (gta4xl)!"
+fi
+if [ -n "$BOOTLOADER" ]; then
+    case "$BOOTLOADER" in
+        P615*) ui_print "- Verified bootloader: $BOOTLOADER" ;;
+        *) abort "Incompatible bootloader '$BOOTLOADER' (expected P615*). Aborting safely!" ;;
+    esac
+fi
+
+TMPDIR=/tmp/p615_oneui8_install
+rm -rf "$TMPDIR"
+mkdir -p "$TMPDIR"
+
+if [ -x /sbin/busybox ] && /sbin/busybox unzip --help >/dev/null 2>&1; then
+    UNZIP_BIN="/sbin/busybox unzip"
+else
+    UNZIP_BIN="unzip"
+fi
+
+if command -v xz >/dev/null 2>&1; then
+    XZCAT="xz -dc"
+elif [ -x /sbin/busybox ]; then
+    XZCAT="/sbin/busybox xzcat"
+else
+    abort "Neither xz nor /sbin/busybox xzcat found in recovery!"
+fi
+
+SUPER_DEV="/dev/block/by-name/super"
+[ -e "$SUPER_DEV" ] || SUPER_DEV="/dev/block/platform/13520000.ufs/by-name/super"
+[ -e "$SUPER_DEV" ] || abort "Could not locate super block device!"
+
+BOOT_DEV="/dev/block/by-name/boot"
+[ -e "$BOOT_DEV" ] || BOOT_DEV="/dev/block/platform/13520000.ufs/by-name/boot"
+[ -e "$BOOT_DEV" ] || abort "Could not locate boot block device!"
+
+DTBO_DEV="/dev/block/by-name/dtbo"
+[ -e "$DTBO_DEV" ] || DTBO_DEV="/dev/block/platform/13520000.ufs/by-name/dtbo"
+[ -e "$DTBO_DEV" ] || abort "Could not locate dtbo block device!"
+
+VBMETA_DEV="/dev/block/by-name/vbmeta"
+[ -e "$VBMETA_DEV" ] || VBMETA_DEV="/dev/block/platform/13520000.ufs/by-name/vbmeta"
+[ -e "$VBMETA_DEV" ] || abort "Could not locate vbmeta block device!"
+
+ui_print "- Extracting kernel, dtbo, and vbmeta..."
+$UNZIP_BIN -o "$ZIPFILE" boot.img dtbo.img vbmeta_disabled.img -d "$TMPDIR" >/dev/null 2>&1 || abort "Failed extracting boot images!"
+
+[ -s "$TMPDIR/boot.img" ] || abort "Extracted boot.img is missing or empty!"
+[ -s "$TMPDIR/dtbo.img" ] || abort "Extracted dtbo.img is missing or empty!"
+[ -s "$TMPDIR/vbmeta_disabled.img" ] || abort "Extracted vbmeta_disabled.img is missing or empty!"
+
+if $UNZIP_BIN -l "$ZIPFILE" 2>/dev/null | grep -q "super.img.xz"; then
+    ui_print "- Streaming One UI 8 + Galaxy AI super partition..."
+    $UNZIP_BIN -p "$ZIPFILE" super.img.xz | $XZCAT > "$SUPER_DEV" || abort "Failed flashing super.img.xz!"
+else
+    abort "super.img.xz not found inside ZIP!"
+fi
+
+ui_print "- Flashing SM-P615 Linux 4.14 kernel & ramdisk (boot.img)..."
+dd if="$TMPDIR/boot.img" of="$BOOT_DEV" bs=4M || abort "Failed flashing boot.img!"
+
+ui_print "- Flashing SM-P615 device tree overlays (dtbo.img)..."
+dd if="$TMPDIR/dtbo.img" of="$DTBO_DEV" bs=1M || abort "Failed flashing dtbo.img!"
+
+ui_print "- Flashing AVB0 vbmeta (vbmeta_disabled.img)..."
+dd if="$TMPDIR/vbmeta_disabled.img" of="$VBMETA_DEV" bs=4096 || abort "Failed flashing vbmeta!"
+
+sync
+rm -rf "$TMPDIR"
+
+ui_print "================================================"
+ui_print "  Flash verified & complete!"
+ui_print "  FIRST FLASH FROM STOCK: Wipe -> Format Data -> yes"
+ui_print "  First boot takes ~4-7 min while ART compiles."
+ui_print "================================================"
+exit 0

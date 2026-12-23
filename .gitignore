@@ -1,0 +1,9 @@
+*.img
+*.img.xz
+*.zip
+__pycache__/
+*.pyc
+.DS_Store
+WORK/
+OUT/
+FW/

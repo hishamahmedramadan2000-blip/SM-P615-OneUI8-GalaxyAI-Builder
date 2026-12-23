@@ -1,0 +1,113 @@
+diff --git a/fs/sdfat/misc.c b/fs/sdfat/misc.c
+index 698cf816b..ddb8c042b 100644
+--- a/fs/sdfat/misc.c
++++ b/fs/sdfat/misc.c
+@@ -243,6 +243,19 @@ static time_t accum_days_in_year[] = {
+ };
+ 
+ #define TIMEZONE_SEC(x)	((x) * 15 * SECS_PER_MIN)
++
++/*
++ * Effective timezone offset in "minutes west of UTC" used for timestamp
++ * conversion. Android user space (vold) passes time_offset=<minutes east
++ * of UTC> because it does not program the kernel timezone, so prefer it
++ * over sys_tz when present.
++ */
++static inline int sdfat_tz_minuteswest(struct sdfat_sb_info *sbi)
++{
++	if (sbi->options.time_offset_set)
++		return -sbi->options.time_offset;
++	return sys_tz.tz_minuteswest;
++}
+ /* Convert a FAT time/date pair to a UNIX date (seconds since 1 1 70). */
+ void sdfat_time_fat2unix(struct sdfat_sb_info *sbi, sdfat_timespec_t *ts,
+ 								DATE_TIME_T *tp)
+@@ -264,7 +277,7 @@ void sdfat_time_fat2unix(struct sdfat_sb_info *sbi, sdfat_timespec_t *ts,
+ 
+ 	/* Treat as local time */
+ 	if (!sbi->options.tz_utc && !tp->Timezone.valid) {
+-		ts->tv_sec += sys_tz.tz_minuteswest * SECS_PER_MIN;
++		ts->tv_sec += sdfat_tz_minuteswest(sbi) * SECS_PER_MIN;
+ 		return;
+ 	}
+ 
+@@ -279,7 +292,7 @@ void sdfat_time_fat2unix(struct sdfat_sb_info *sbi, sdfat_timespec_t *ts,
+ 		ts->tv_sec += TIMEZONE_SEC(0x80 - tp->Timezone.off);
+ }
+ 
+-#define TIMEZONE_CUR_OFFSET()	((sys_tz.tz_minuteswest / (-15)) & 0x7F)
++#define TIMEZONE_CUR_OFFSET(sbi)	((sdfat_tz_minuteswest(sbi) / (-15)) & 0x7F)
+ /* Convert linear UNIX date to a FAT time/date pair. */
+ void sdfat_time_unix2fat(struct sdfat_sb_info *sbi, sdfat_timespec_t *ts,
+ 								DATE_TIME_T *tp)
+@@ -293,10 +306,10 @@ void sdfat_time_unix2fat(struct sdfat_sb_info *sbi, sdfat_timespec_t *ts,
+ 
+ 	/* Treats as local time with proper time */
+ 	if (tz_valid || !sbi->options.tz_utc) {
+-		second -= sys_tz.tz_minuteswest * SECS_PER_MIN;
++		second -= sdfat_tz_minuteswest(sbi) * SECS_PER_MIN;
+ 		if (tz_valid) {
+ 			tp->Timezone.valid = 1;
+-			tp->Timezone.off = TIMEZONE_CUR_OFFSET();
++			tp->Timezone.off = TIMEZONE_CUR_OFFSET(sbi);
+ 		}
+ 	}
+ 
+diff --git a/fs/sdfat/sdfat.c b/fs/sdfat/sdfat.c
+index 337066fb4..9fa63df88 100644
+--- a/fs/sdfat/sdfat.c
++++ b/fs/sdfat/sdfat.c
+@@ -4766,6 +4766,7 @@ enum {
+ 	Opt_discard,
+ 	Opt_fs,
+ 	Opt_adj_req,
++	Opt_time_offset,
+ };
+ 
+ static const match_table_t sdfat_tokens = {
+@@ -4794,6 +4795,7 @@ static const match_table_t sdfat_tokens = {
+ 	{Opt_discard, "discard"},
+ 	{Opt_fs, "fs=%s"},
+ 	{Opt_adj_req, "adj_req"},
++	{Opt_time_offset, "time_offset=%d"},
+ 	{Opt_err, NULL}
+ };
+ 
+@@ -4815,6 +4817,8 @@ static int parse_options(struct super_block *sb, char *options, int silent,
+ 	opts->utf8 = 0;
+ 	opts->adj_hidsect = 0;
+ 	opts->tz_utc = 0;
++	opts->time_offset = 0;
++	opts->time_offset_set = 0;
+ 	opts->improved_allocation = 0;
+ 	opts->amap_opt.pack_ratio = 0;	// Default packing
+ 	opts->amap_opt.sect_per_au = 0;
+@@ -4953,6 +4957,15 @@ static int parse_options(struct super_block *sb, char *options, int silent,
+ 				return -EINVAL;
+ 			}
+ 			break;
++		case Opt_time_offset:
++			if (match_int(&args[0], &option))
++				return 0;
++			opts->time_offset = option;
++			opts->time_offset_set = 1;
++			sdfat_log_msg(sb, KERN_INFO,
++				"set time offset by option    : %d",
++				option);
++			break;
+ 		case Opt_adj_req:
+ #ifdef CONFIG_SDFAT_ALIGNED_MPAGE_WRITE
+ 			opts->adj_req = 1;
+diff --git a/fs/sdfat/sdfat.h b/fs/sdfat/sdfat.h
+index 8824d10ef..8dc577169 100644
+--- a/fs/sdfat/sdfat.h
++++ b/fs/sdfat/sdfat.h
+@@ -128,6 +128,8 @@ struct sdfat_mount_options {
+ 	unsigned char discard;      /* flag on if -o dicard specified and device support discard() */
+ 	unsigned char fs_type;      /* fs_type that user specified */
+ 	unsigned short adj_req;     /* support aligned mpage write */
++	int time_offset;            /* time offset in minutes east of UTC (from vold) */
++	unsigned char time_offset_set; /* set when time_offset= mount option is given */
+ };
+ 
+ #define SDFAT_HASH_BITS    8

@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.cfg text eol=lf
+*.patch text eol=lf
+template/META-INF/com/google/android/update-binary text eol=lf
+template/META-INF/com/google/android/updater-script text eol=lf
