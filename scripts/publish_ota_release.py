@@ -215,6 +215,7 @@ def main() -> int:
         "versionName": f"One UI {oneui_str} (Android {args.android_version}) • Galaxy AI",
         "androidVersion": str(args.android_version),
         "oneUiVersion": oneui_str,
+        "buildId": args.build_id,
         "baseDevice": f"{args.target_device} + {args.ai_donor} AI",
         "securityPatch": args.security_patch,
         "buildDate": datetime.date.today().isoformat(),

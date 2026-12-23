@@ -33,12 +33,15 @@ import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,14 +49,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Native Samsung One UI Settings-Integrated Dedicated Software Update App (SM-P615).
+ * Native Samsung One UI Settings-Integrated Zero-PC Automatic Software Update App (SM-P615).
  *
- * - Integrates directly into Settings -> Software update via com.wssyncmldm aliases.
- * - Uses Android 10-17 Scoped Storage (MediaStore.Downloads) so zero storage permissions
- *   or EACCES failures can ever occur on Android 16/17.
- * - Seamlessly downloads multi-part GitHub Release chunks, reassembles them into
- *   Download/SoftwareUpdate/SM-P615-OneUI-Update.zip, and verifies exact SHA-256.
- * - 100% localized in Arabic and English.
+ * - Integrated directly in Settings -> Software update via com.wssyncmldm aliases.
+ * - Background Wi-Fi watcher notifies automatically whenever Samsung ships a new update.
+ * - Downloads multi-part OTA chunks via Android 17 MediaStore.Downloads & verifies SHA-256.
+ * - Writes /cache/recovery/openrecoveryscript (using ACCESS_CACHE_FILESYSTEM gid=cache) and
+ *   reboots into bundled TWRP 3.7.0 for 100% AUTOMATIC zero-PC, zero-SD-card installation
+ *   without wiping user data, automatically cleaning up the ZIP and rebooting back to One UI!
  */
 public class MainActivity extends Activity {
 
@@ -61,6 +64,8 @@ public class MainActivity extends Activity {
             "https://raw.githubusercontent.com/__GITHUB_REPO__/main/ota.json";
     private static final String OTA_FILE_NAME = "SM-P615-OneUI-Update.zip";
     private static final String OTA_REL_DIR = Environment.DIRECTORY_DOWNLOADS + "/SoftwareUpdate/";
+    private static final String TWRP_OTA_PATH =
+            "/data/media/0/Download/SoftwareUpdate/" + OTA_FILE_NAME;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -105,6 +110,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // Ensure silent Wi-Fi update watcher is scheduled
+        UpdateCheckService.schedulePeriodicCheck(this);
+
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
         int bgColor = dark ? Color.parseColor("#010101") : Color.parseColor("#F6F6F8");
@@ -122,7 +130,6 @@ public class MainActivity extends Activity {
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // One UI large header
         TextView header = new TextView(this);
         header.setText(getString(R.string.app_name));
         header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
@@ -137,7 +144,6 @@ public class MainActivity extends Activity {
         sub.setPadding(0, dp(4), 0, dp(22));
         root.addView(sub);
 
-        // Status Card (Samsung One UI 24dp rounded card)
         LinearLayout statusCard = new LinearLayout(this);
         statusCard.setOrientation(LinearLayout.VERTICAL);
         statusCard.setBackground(roundedBox(cardColor, 24));
@@ -191,7 +197,6 @@ public class MainActivity extends Activity {
         View spacer = new View(this);
         root.addView(spacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16)));
 
-        // Current Software Information Card (mirrors Samsung's Last Update card)
         LinearLayout infoCard = new LinearLayout(this);
         infoCard.setOrientation(LinearLayout.VERTICAL);
         infoCard.setBackground(roundedBox(cardColor, 24));
@@ -216,7 +221,6 @@ public class MainActivity extends Activity {
 
         setContentView(scroll);
 
-        // If launched directly from Settings -> Software update -> Download and install, auto-check!
         if (getIntent() != null && getIntent().getComponent() != null) {
             String cls = getIntent().getComponent().getClassName();
             if (cls != null && cls.endsWith("UserInitEntryActivity")) {
@@ -247,7 +251,7 @@ public class MainActivity extends Activity {
 
     private void onPrimaryClicked() {
         if (verifiedZipUri != null) {
-            confirmRebootToRecovery();
+            confirmAutomaticInstall();
         } else if (!pendingDownloadParts.isEmpty()) {
             startDownload();
         } else {
@@ -344,7 +348,7 @@ public class MainActivity extends Activity {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(45000);
-            conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/2.0");
+            conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/3.0");
             int code = conn.getResponseCode();
             if (code == HttpURLConnection.HTTP_MOVED_PERM
                     || code == HttpURLConnection.HTTP_MOVED_TEMP
@@ -380,7 +384,6 @@ public class MainActivity extends Activity {
             ContentResolver cr = getContentResolver();
             Uri targetUri = null;
             try {
-                // Remove any previous downloaded OTA zip in Download/SoftwareUpdate/ cleanly
                 cr.delete(
                         MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                         MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
@@ -395,7 +398,7 @@ public class MainActivity extends Activity {
 
                 targetUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
                 if (targetUri == null) {
-                    throw new Exception("MediaStore.Downloads insert returned null");
+                    throw new Exception("MediaStore.Downloads insert failed");
                 }
 
                 long total = expectedTotal;
@@ -403,7 +406,7 @@ public class MainActivity extends Activity {
                 int lastPct = -1;
 
                 try (OutputStream out = cr.openOutputStream(targetUri, "w")) {
-                    if (out == null) throw new Exception("Cannot open download output stream");
+                    if (out == null) throw new Exception("Cannot open download stream");
                     for (int idx = 0; idx < partsToFetch.size(); idx++) {
                         final int partNum = idx + 1;
                         final int partCount = partsToFetch.size();
@@ -443,7 +446,6 @@ public class MainActivity extends Activity {
                     out.flush();
                 }
 
-                // Mark file finalized in MediaStore before SHA-256 verification
                 ContentValues done = new ContentValues();
                 done.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 cr.update(targetUri, done, null, null);
@@ -455,7 +457,7 @@ public class MainActivity extends Activity {
                     });
                     MessageDigest md = MessageDigest.getInstance("SHA-256");
                     try (InputStream fis = cr.openInputStream(targetUri)) {
-                        if (fis == null) throw new Exception("Cannot read back downloaded OTA for SHA-256");
+                        if (fis == null) throw new Exception("Cannot verify downloaded OTA");
                         byte[] buf = new byte[65536];
                         int r;
                         while ((r = fis.read(buf)) != -1) md.update(buf, 0, r);
@@ -473,8 +475,7 @@ public class MainActivity extends Activity {
                     progressBar.setVisibility(View.GONE);
                     btnPrimary.setEnabled(true);
                     tvStatusTitle.setText(pendingVersionName);
-                    tvStatusBody.setText(getString(R.string.status_ready)
-                            + "\nDownload/SoftwareUpdate/" + OTA_FILE_NAME);
+                    tvStatusBody.setText(getString(R.string.status_ready));
                     btnPrimary.setText(getString(R.string.btn_install_now));
                 });
             } catch (Exception e) {
@@ -494,11 +495,42 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void confirmRebootToRecovery() {
+    /**
+     * Writes TWRP OpenRecoveryScript into /cache/recovery/openrecoveryscript using
+     * ACCESS_CACHE_FILESYSTEM (gid=cache) so TWRP installs the verified OTA automatically
+     * without touching user data, deletes the temp ZIP, and reboots straight back into One UI!
+     */
+    private boolean writeOpenRecoveryScript() {
+        try {
+            File recDir = new File("/cache/recovery");
+            if (!recDir.exists()) {
+                recDir.mkdirs();
+            }
+            File ors = new File(recDir, "openrecoveryscript");
+            String script = "install " + TWRP_OTA_PATH + "\n"
+                    + "cmd rm -f " + TWRP_OTA_PATH + "\n"
+                    + "reboot system\n";
+            try (FileOutputStream fos = new FileOutputStream(ors)) {
+                fos.write(script.getBytes(StandardCharsets.UTF_8));
+                fos.flush();
+                fos.getFD().sync();
+            }
+            ors.setReadable(true, false);
+            return ors.isFile() && ors.length() > 10;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void confirmAutomaticInstall() {
         new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.btn_install_now))
-                .setMessage(getString(R.string.dialog_recovery_message))
-                .setPositiveButton(getString(R.string.btn_reboot_now), (d, w) -> {
+                .setMessage(getString(R.string.dialog_auto_install_message))
+                .setPositiveButton(getString(R.string.btn_install_confirm), (d, w) -> {
+                    boolean scripted = writeOpenRecoveryScript();
+                    if (!scripted) {
+                        Toast.makeText(this, getString(R.string.toast_twrp_tap_fallback), Toast.LENGTH_LONG).show();
+                    }
                     try {
                         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
                         if (pm != null) pm.reboot("recovery");

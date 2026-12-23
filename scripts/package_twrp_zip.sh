@@ -260,10 +260,28 @@ fi
 
 stat -c%s "${STAGE_DIR}/super.img" > "${OUT_DIR}/verified_super_raw_size.txt"
 
-echo "=== Fetching Official LineageOS gta4xl (SM-P615) Recovery for Odin AP Package ==="
+echo "=== Fetching Verified TWRP 3.7.0 for gta4xl (SM-P615) — Enables 1-Tap Zero-PC Auto-OTA ==="
 RECOVERY_RAW="${STAGE_DIR}/recovery.img"
-LOS_BUILDS_JSON="$(curl -fsSL --max-time 15 "https://download.lineageos.org/api/v2/devices/gta4xl/builds" || true)"
-LOS_REC_URL="$(python3 -c '
+TWRP_GTA4XL_URL="https://github.com/DragonFox-Project/twrp_device_samsung_universal9611/releases/download/3.7.0-12-0/twrp_3.7.0-12-0-gta4xl.img"
+
+echo "Downloading TWRP 3.7.0 (gta4xl / SM-P615) from ${TWRP_GTA4XL_URL}..."
+if curl -fL --retry 3 --max-time 60 "$TWRP_GTA4XL_URL" -o "$RECOVERY_RAW"; then
+    REC_SZ="$(stat -c%s "$RECOVERY_RAW")"
+    REC_HDR="$(head -c 8 "$RECOVERY_RAW" | tr -cd 'A-Z!')"
+    if [ "$REC_HDR" = "ANDROID!" ] && [ "$REC_SZ" -gt 30000000 ] && [ "$REC_SZ" -le 67108864 ]; then
+        echo "[OK] Verified TWRP 3.7.0 gta4xl recovery (${REC_SZ} bytes, ANDROID! header, OpenRecoveryScript ready)"
+    else
+        echo "[WARN] Downloaded TWRP header/size invalid (${REC_HDR}, ${REC_SZ} B); falling back to LineageOS Recovery..."
+        rm -f "$RECOVERY_RAW"
+    fi
+else
+    rm -f "$RECOVERY_RAW"
+fi
+
+if [ ! -f "$RECOVERY_RAW" ]; then
+    echo "Fallback: Fetching official LineageOS gta4xl recovery.img..."
+    LOS_BUILDS_JSON="$(curl -fsSL --max-time 15 "https://download.lineageos.org/api/v2/devices/gta4xl/builds" || true)"
+    LOS_REC_URL="$(python3 -c '
 import json, sys
 try:
     data = json.loads(sys.argv[1])
@@ -275,10 +293,9 @@ try:
 except Exception:
     pass
 ' "$LOS_BUILDS_JSON")"
-
-if [ -n "$LOS_REC_URL" ]; then
-    echo "Downloading official gta4xl recovery.img from ${LOS_REC_URL}..."
-    curl -fL --retry 3 "$LOS_REC_URL" -o "$RECOVERY_RAW" || rm -f "$RECOVERY_RAW"
+    if [ -n "$LOS_REC_URL" ]; then
+        curl -fL --retry 3 "$LOS_REC_URL" -o "$RECOVERY_RAW" || rm -f "$RECOVERY_RAW"
+    fi
 fi
 
 if [ -f "$RECOVERY_RAW" ] && [ "$(stat -c%s "$RECOVERY_RAW")" -gt 10000000 ]; then

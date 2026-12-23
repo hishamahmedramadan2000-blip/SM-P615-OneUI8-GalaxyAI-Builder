@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">تحديث البرنامج</string>
-    <string name="subtitle_channel">SM-P615 • قناة تحديثات One UI المخصصة لجهازك</string>
+    <string name="subtitle_channel">SM-P615 • قناة تحديثات One UI التلقائية لجهازك</string>
     <string name="btn_download_install">تنزيل وتثبيت</string>
     <string name="btn_download_now">تنزيل التحديث</string>
-    <string name="btn_install_now">التثبيت الآن (إعادة التشغيل للريكفري)</string>
-    <string name="btn_reboot_now">إعادة التشغيل الآن</string>
+    <string name="btn_install_now">التثبيت الآن</string>
+    <string name="btn_install_confirm">تثبيت تلقائي الآن</string>
     <string name="btn_later">لاحقاً</string>
-    <string name="status_idle">اضغط «تنزيل وتثبيت» للتحقق من وجود إصدار أحدث مخصص لجهازك SM-P615.</string>
+    <string name="status_idle">اضغط «تنزيل وتثبيت» للتحقق من وجود تحديث One UI جديد مخصص لجهازك SM-P615.</string>
     <string name="status_checking">جارٍ التحقق من وجود تحديثات…</string>
     <string name="status_up_to_date">برنامجك محدّث إلى آخر إصدار.</string>
     <string name="status_up_to_date_detail">آخر إصدار على القناة #%1$d (%2$s)</string>
@@ -16,13 +16,16 @@
     <string name="status_downloading">جارٍ تنزيل حزمة التحديث…</string>
     <string name="status_part_progress">%1$s (الجزء %2$d من %3$d)</string>
     <string name="status_verifying">جارٍ فحص بصمة الأمان SHA-256…</string>
-    <string name="status_ready">تم التحقق بنجاح! اضغط «التثبيت الآن» لإعادة التشغيل للريكفري وتثبيت التحديث بدون مسح بياناتك.</string>
+    <string name="status_ready">تم التحقق من التحديث بنجاح! اضغط «التثبيت الآن» وسيقوم التابلت بإعادة التشغيل والتثبيت تلقائياً بالكامل دون مسح بياناتك ودون الحاجة لكمبيوتر أو كارت ذاكرة.</string>
     <string name="label_current">آخر تحديث والإصدار الحالي</string>
     <string name="label_whats_new">ما الجديد</string>
     <string name="device_summary_format">• الجهاز: Galaxy Tab S6 Lite LTE (SM-P615)\n• إصدار One UI: %1$s\n• إصدار Android: %2$s\n• رقم الإصدار: %3$s\n• التحديث الأمني: %4$s\n• قاعدة البناء: %5$s\n• رقم التحديث على القناة: %6$s</string>
     <string name="error_server_format">تعذر الاتصال بخادم التحديثات: %1$s</string>
     <string name="error_download_title">فشل التنزيل</string>
     <string name="error_sha_mismatch">عدم تطابق بصمة الأمان SHA-256! تم حذف الملف حفاظاً على جهازك.</string>
-    <string name="dialog_recovery_message">تم حفظ التحديث في: Download/SoftwareUpdate/SM-P615-OneUI-Update.zip\n\n• في TWRP/OrangeFox: اختر Install ← Download/SoftwareUpdate/SM-P615-OneUI-Update.zip\n• في LineageOS Recovery: انقله لكارت الذاكرة microSD ← Apply update ← Choose from SD card (أو عبر ADB sideload)\n\nلا تقم بمسح البيانات (Format Data) — ستبقى ملاحظاتك وتطبيقاتك كما هي تماماً.</string>
-    <string name="toast_manual_recovery">أعد التشغيل يدوياً للريكفري (الباور + رفع الصوت) لتثبيت SM-P615-OneUI-Update.zip.</string>
+    <string name="dialog_auto_install_message">سيعيد التابلت التشغيل ويثبّت التحديث تلقائياً بالكامل عبر TWRP بدون مسح ملاحظاتك أو تطبيقاتك، ثم يحذف ملف التحديث المؤقت ويعود مباشرةً إلى النظام المحدّث.\n\nلا حاجة لكمبيوتر أو كارت ذاكرة — تأكد فقط أن الشحن فوق 30%.</string>
+    <string name="toast_twrp_tap_fallback">داخل TWRP اضغط Install ← Download/SoftwareUpdate/SM-P615-OneUI-Update.zip (بدون كمبيوتر).</string>
+    <string name="toast_manual_recovery">أعد التشغيل للريكفري (الباور + رفع الصوت) لتثبيت Download/SoftwareUpdate/SM-P615-OneUI-Update.zip.</string>
+    <string name="notif_update_title">يتوفر تحديث جديد للبرنامج</string>
+    <string name="notif_update_body">إصدار %1$s جاهز — اضغط للتنزيل والتثبيت التلقائي على التابلت.</string>
 </resources>

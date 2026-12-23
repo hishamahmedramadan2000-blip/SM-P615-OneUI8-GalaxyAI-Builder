@@ -25,9 +25,11 @@ if [ "$MODE" = "--compile" ]; then
         exit 0
     fi
 
-    echo "=== Compiling Settings-integrated Software Update app (com.wssyncmldm, channel: ${GH_REPO}) ==="
+    echo "=== Compiling Settings-integrated Auto-OTA Software Update app (com.wssyncmldm, channel: ${GH_REPO}) ==="
     cp -a "$APP_SRC" "${BUILD_TMP}/src"
-    sed -i "s|__GITHUB_REPO__|${GH_REPO}|g" "${BUILD_TMP}/src/src/com/wssyncmldm/MainActivity.java"
+    sed -i "s|__GITHUB_REPO__|${GH_REPO}|g" \
+        "${BUILD_TMP}/src/src/com/wssyncmldm/MainActivity.java" \
+        "${BUILD_TMP}/src/src/com/wssyncmldm/UpdateCheckService.java"
 
     mkdir -p "${BUILD_TMP}/res_flat" "${BUILD_TMP}/gen" "${BUILD_TMP}/classes" "${BUILD_TMP}/dex"
     "${BT_DIR}/aapt2" compile --dir "${BUILD_TMP}/src/res" -o "${BUILD_TMP}/res_flat/res.zip"
@@ -41,7 +43,9 @@ if [ "$MODE" = "--compile" ]; then
     javac -source 11 -target 11 -classpath "$PLATFORM_JAR" -d "${BUILD_TMP}/classes" \
         "${BUILD_TMP}/gen/com/wssyncmldm/R.java" \
         "${BUILD_TMP}/src/src/com/wssyncmldm/MainActivity.java" \
-        "${BUILD_TMP}/src/src/com/wssyncmldm/UpdateHistoryProvider.java"
+        "${BUILD_TMP}/src/src/com/wssyncmldm/UpdateHistoryProvider.java" \
+        "${BUILD_TMP}/src/src/com/wssyncmldm/UpdateCheckService.java" \
+        "${BUILD_TMP}/src/src/com/wssyncmldm/UpdateBootReceiver.java"
 
     "${BT_DIR}/d8" --min-api 31 --lib "$PLATFORM_JAR" --output "${BUILD_TMP}/dex" \
         $(find "${BUILD_TMP}/classes" -name '*.class')

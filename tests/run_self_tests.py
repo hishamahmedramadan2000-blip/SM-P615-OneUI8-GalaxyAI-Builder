@@ -427,14 +427,24 @@ def test_cil_cleaner_android17_policycaps(tmp: pathlib.Path) -> None:
     assert_true("heatmap_default" not in cleaned, "heatmap_default was NOT stripped!")
     assert_true("(allow init system_file (file (read)))" in cleaned, "Valid allow rule lost!")
 
-    # Verify Settings-integrated native OTA updater (com.wssyncmldm + MediaStore.Downloads + multi-part OTA)
+    # Verify Settings-integrated Zero-PC Auto-OTA updater (com.wssyncmldm + MediaStore + TWRP OpenRecoveryScript + JobService)
     manifest_xml = (BUILDER_DIR / "updater-app/AndroidManifest.xml").read_text(encoding="utf-8")
     assert_true('package="com.wssyncmldm"' in manifest_xml, "Missing com.wssyncmldm Settings package!")
     assert_true("UserInitEntryActivity" in manifest_xml and "LastUpdateActivity" in manifest_xml, "Missing SecSettings aliases!")
     assert_true("sec.fota.action.SOFTWARE_UPDATE" in manifest_xml, "Missing Samsung FOTA Settings intent!")
+    assert_true("android.permission.ACCESS_CACHE_FILESYSTEM" in manifest_xml, "Missing ACCESS_CACHE_FILESYSTEM for OpenRecoveryScript!")
+    assert_true("UpdateCheckService" in manifest_xml and "UpdateBootReceiver" in manifest_xml, "Missing automatic background update watcher!")
     updater_java = (BUILDER_DIR / "updater-app/src/com/wssyncmldm/MainActivity.java").read_text(encoding="utf-8")
-    assert_true("downloadParts" in updater_java and "MediaStore.Downloads" in updater_java, "Scoped Storage or multi-part OTA missing!")
-    print("[PASS] Android 17 SELinux CIL cleaner & Settings-integrated MediaStore OTA updater verified")
+    assert_true(
+        "downloadParts" in updater_java
+        and "MediaStore.Downloads" in updater_java
+        and "openrecoveryscript" in updater_java
+        and "/data/media/0/Download/SoftwareUpdate/" in updater_java,
+        "Zero-PC Auto-OTA (OpenRecoveryScript / MediaStore / multi-part) missing!",
+    )
+    pkg_sh = (BUILDER_DIR / "scripts/package_twrp_zip.sh").read_text(encoding="utf-8")
+    assert_true("twrp_3.7.0-12-0-gta4xl.img" in pkg_sh, "Bundled TWRP 3.7.0 gta4xl recovery missing!")
+    print("[PASS] Android 17 SELinux CIL cleaner & Settings-integrated Zero-PC Auto-OTA (TWRP OpenRecoveryScript) verified")
 
 
 def main() -> int:
