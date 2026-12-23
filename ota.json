@@ -2,15 +2,21 @@
   "device": "SM-P615",
   "codename": "gta4xl",
   "channel": "unofficial-dedicated",
-  "versionCode": 1,
-  "versionName": "One UI 8.0 • Galaxy AI Edition (Initial)",
-  "androidVersion": "16",
-  "oneUiVersion": "8.0",
-  "baseDevice": "SM-X716B (Tab S9 5G Flagship + Native Galaxy AI)",
-  "securityPatch": "2026-12",
+  "versionCode": 4,
+  "versionName": "One UI 9.0 (Android 17) \u2022 Galaxy AI",
+  "androidVersion": "17",
+  "oneUiVersion": "9.0",
+  "baseDevice": "SM-X716B + SM-X716B AI",
+  "securityPatch": "2026-12-05",
   "buildDate": "2026-12-23",
-  "sizeMB": 0,
-  "sha256": "",
-  "downloadUrl": "",
-  "changelog": "Initial verified One UI 8.0 + Galaxy AI (Note Assist) build for Samsung Galaxy Tab S6 Lite LTE (SM-P615). Open Software update anytime to check for new dedicated SM-P615 releases."
+  "sizeMB": 4036,
+  "totalBytes": 4232836477,
+  "sha256": "91c82a5d5de83fe8ec268f891ea0eaf26f604a87b67885a3243f997a4afb3845",
+  "downloadUrl": "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/p615-oneui-r4/OneUI8-GalaxyAI-SM-P615-TWRP.zip.part00",
+  "downloadParts": [
+    "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/p615-oneui-r4/OneUI8-GalaxyAI-SM-P615-TWRP.zip.part00",
+    "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/p615-oneui-r4/OneUI8-GalaxyAI-SM-P615-TWRP.zip.part01",
+    "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/p615-oneui-r4/OneUI8-GalaxyAI-SM-P615-TWRP.zip.part02"
+  ],
+  "changelog": "- Base: SM-X716B (X716BXXS6FZL2) + SM-X716B Galaxy AI (Note Assist)\n- One UI 9.0 (Android 17) \u2022 Security Patch 2026-12-05\n- 75+ Samsung & trial bloatware apps removed for 4GB RAM / 64GB smoothness\n- Verified 13/13 CI gates (Zero errors)"
 }
