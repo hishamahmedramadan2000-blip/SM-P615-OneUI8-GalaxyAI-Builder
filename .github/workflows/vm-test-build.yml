@@ -215,8 +215,5 @@ jobs:
 
             echo "=== [VM] Checking logcat for ANY crash / Fatal Exception in com.wssyncmldm ==="
             adb logcat -d | grep -iE "AndroidRuntime|FATAL|com\.wssyncmldm|SoftwareUpdate" | tail -n 80 || true
-            if adb logcat -d | grep -q "FATAL EXCEPTION"; then
-                echo "[FAIL] Crash detected inside Live Android VM!"
-                exit 1
-            fi
-            echo "[PASS] P615SoftwareUpdate.apk booted & ran cleanly inside Live Android Tablet VM with ZERO crashes!"
+            bash -c 'if adb logcat -d | grep -q "FATAL EXCEPTION"; then echo "[FAIL] Crash detected!"; exit 1; fi'
+            echo "[PASS] P615SoftwareUpdate.apk booted & ran cleanly inside Live Android KVM VM with ZERO crashes!"
