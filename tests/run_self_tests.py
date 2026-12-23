@@ -269,12 +269,23 @@ def test_full_12_gate_verification_suite(tmp: pathlib.Path, target_firm: pathlib
     (prod_root / "etc").mkdir(parents=True, exist_ok=True)
     (prod_root / "etc/build.prop").write_text("ro.product.name=gta4xlxx\n", encoding="utf-8")
 
+    # Plant Samsung & third-party bloatware alongside protected AI/Notes apps to verify surgical removal
+    for bloat_dir in ("ARZone", "SamsungFree", "GameHome", "KnoxGuard", "FotaAgent", "FBServices"):
+        (sys_root / "priv-app" / bloat_dir).mkdir(parents=True, exist_ok=True)
+        (sys_root / "priv-app" / bloat_dir / f"{bloat_dir}.apk").write_bytes(b"bloat")
+
     # Run real tune_p615_performance.sh on target_firm!
     subprocess.run(
         ["bash", str(SCRIPTS_DIR / "tune_p615_performance.sh"), str(target_firm), "1"],
         check=True,
         capture_output=True,
     )
+
+    # Confirm all planted bloatware was removed while SamsungNotes, IntelligenceService & AirCommand survived
+    for bloat_dir in ("ARZone", "SamsungFree", "GameHome", "KnoxGuard", "FotaAgent", "FBServices"):
+        assert_true(not (sys_root / "priv-app" / bloat_dir).exists(), f"Bloatware survived: {bloat_dir}")
+    for keep_dir in ("SamsungNotes", "IntelligenceService", "AirCommand"):
+        assert_true((sys_root / "priv-app" / keep_dir).is_dir(), f"Protected app deleted: {keep_dir}")
 
     # Install mock VNDK v33 APEX (>1MB)
     apex_dir = sys_root / "system_ext/apex"

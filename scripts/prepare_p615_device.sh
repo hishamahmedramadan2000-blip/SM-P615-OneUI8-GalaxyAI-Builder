@@ -172,7 +172,7 @@ if [ -f "${QUANTUM_DIR}/scripts/debloat.sh" ]; then
     # Never allow debloat.sh to strip S-Pen, Samsung Notes, Galaxy AI, Vision, or Samsung Account services
     for keep_pkg in \
         AirCommand AirGlance AirReadingGlass LiveDrawing SmartCapture \
-        SamsungNotes Notes40 Handwriting \
+        SamsungNotes Notes40 Handwriting SamsungMessages \
         IntelligenceService AiCore AICore SmartCore PersonalDataCore \
         SmartSuggestions SamsungSmartSuggestions WritingToolkit DrawingAssist \
         Interpreter BixbyInterpreter VisionIntelligence3.7 BixbyVisionFramework3.5 \

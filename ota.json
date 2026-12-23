@@ -1,0 +1,16 @@
+{
+  "device": "SM-P615",
+  "codename": "gta4xl",
+  "channel": "unofficial-dedicated",
+  "versionCode": 1,
+  "versionName": "One UI 8.0 • Galaxy AI Edition (Initial)",
+  "androidVersion": "16",
+  "oneUiVersion": "8.0",
+  "baseDevice": "SM-X716B (Tab S9 5G Flagship + Native Galaxy AI)",
+  "securityPatch": "2026-12",
+  "buildDate": "2026-12-23",
+  "sizeMB": 0,
+  "sha256": "",
+  "downloadUrl": "",
+  "changelog": "Initial verified One UI 8.0 + Galaxy AI (Note Assist) build for Samsung Galaxy Tab S6 Lite LTE (SM-P615). Open Software update anytime to check for new dedicated SM-P615 releases."
+}

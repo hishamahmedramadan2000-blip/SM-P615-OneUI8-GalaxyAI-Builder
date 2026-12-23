@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Optimize SM-P615 (Exynos 9611, 4GB RAM, 10.4" 240dpi LTE Tablet) daily comfort,
-# strip precompiled oat/vdex to save ~1.4GB in super.img, remove phone-only daemons,
-# and set verified Exynos 9611 / Linux 4.14 / Mali-G72 / Single-SIM LTE properties.
+# Optimize SM-P615 (Exynos 9611, 4GB RAM, 64GB Storage, 10.4" 240dpi LTE Tablet):
+# 1. Strip precompiled oat/vdex/art (~1.4GB freed inside 6.13GB super.img)
+# 2. Surgically remove heavy/useless Samsung, Meta, MS & carrier bloatware for 4GB RAM smoothness
+#    while STRICTLY protecting Samsung Notes, Galaxy AI, S-Pen AirCommand, DeX, Cloud Sync & 4G+ Calls.
+# 3. Apply verified SM-P615 Tablet, Single-SIM LTE RIL, Mali GPU, Linux 4.14 & 4GB RAM tuning props.
 
-if [ "$#" -lt 2 ]; then
+if [ "$#" -lt 1 ]; then
     echo "Usage: $0 <FIRM_DIR> [SIM_SLOTS_COUNT]"
     exit 1
 fi
@@ -23,36 +25,82 @@ for cand in "${FIRM_DIR}/system_ext" "${FIRM_DIR}/system/system_ext" "${SYS_ROOT
     fi
 done
 
-echo "=== [1/4] Stripping precompiled oat/vdex/prof (frees ~1.4GB for Galaxy AI inside 6.13GB super) ==="
+echo "=== [1/4] Stripping precompiled oat/vdex/prof (frees ~1.4GB inside 6.13GB super) ==="
 for root in "$SYS_ROOT" "$PROD_ROOT" "$SEXT_ROOT"; do
-    [ -d "$root" ] || continue
+    [ -n "$root" ] && [ -d "$root" ] || continue
     find "$root" -type d -name "oat" -prune -exec rm -rf {} + 2>/dev/null || true
     find "$root" -type f \( -name "*.vdex" -o -name "*.odex" -o -name "*.art" \) -delete 2>/dev/null || true
 done
 rm -rf "${SYS_ROOT}/framework/arm" "${SYS_ROOT}/framework/arm64" \
        "${SYS_ROOT}/etc/boot-image.prof" "${SYS_ROOT}/etc/boot-image.bprof" 2>/dev/null || true
 
-echo "=== [2/4] Removing phone-only / 120Hz / eSIM / KnoxGuard background bloat ==="
-for junk in \
-    "${SYS_ROOT}/priv-app/KnoxGuard" \
-    "${SYS_ROOT}/priv-app/EuiccService" \
-    "${SYS_ROOT}/priv-app/EsimKeyString" \
-    "${SYS_ROOT}/priv-app/IntelligentDynamicFpsService" \
-    "${SYS_ROOT}/priv-app/GameHome" \
-    "${SYS_ROOT}/app/Cameralyzer" \
-    "${SYS_ROOT}/app/FactoryCameraFB" \
-    "${SYS_ROOT}/app/WlanTest" \
-    "${PROD_ROOT}/app/Chrome" \
-    "${PROD_ROOT}/app/Maps" \
-    "${PROD_ROOT}/app/Gmail2" \
-    "${PROD_ROOT}/app/DuoStub"; do
-    rm -rf "$junk" 2>/dev/null || true
+echo "=== [2/4] Surgical Samsung & third-party bloatware removal (4GB RAM / 64GB optimized) ==="
+# Every folder here is verified unnecessary on SM-P615 and safe to delete without touching:
+# Samsung Notes, Galaxy AI (Note/Writing/Drawing/Photo Assist), BixbyInterpreter/Vision,
+# S-Pen AirCommand, Samsung DeX, Samsung Account/Cloud Sync, or 4G+ Calls/SMS.
+SAFE_BLOAT_DIRS=(
+    # Home feed / marketing / tips / manuals
+    "SamsungFree" "MinusOnePage" "Upday" "Discover" "DiscoverSEP"
+    "Tips" "WebManual" "UserManual" "SmartTutor" "WarrantyCare"
+    "SamsungGlobalGoals" "MyGalaxyService" "SamsungVisitIn" "MAPSAgent"
+    # Heavy 3D AR / Emoji / Sticker bloat
+    "ARZone" "AREmoji" "AREmojiEditor" "ARDrawing" "AutoDoodle"
+    "AvatarEmojiSticker" "AvatarEmojiSticker_S" "AvatarPicker"
+    "StickerCenter" "LiveStickers" "EmojiUpdater" "StickerFaceARAvatar"
+    "ARCore" "SingleTakeService" "FunModeSDK" "LiveEffectService"
+    # Gaming & Kids bloat
+    "GameHome" "GameTools_Dream" "GameLauncher" "KidsHome_Installer" "ParentalCare"
+    # Pay / Wallet / CarKey / Blockchain (non-functional on unlocked Knox 0x1 anyway)
+    "SamsungWallet" "SamsungPayStub" "PaymentFramework" "SamsungCheckout"
+    "SamsungCarKeyFw" "BlockchainBasicKit" "BlockchainKeystore" "SamsungPass" "SamsungPassAutofill_v1"
+    # Phone-only / unsupported hardware / PC link daemons
+    "KnoxGuard" "EuiccService" "EsimKeyString" "IntelligentDynamicFpsService"
+    "LedCoverService" "LinkToWindowsService" "YourPhone_P1_5" "YourPhone_Stub"
+    "MultiControl" "MultiControlVP6" "MdecService" "GearManagerStub"
+    # Stock OTA daemons (useless & battery-draining on custom builds)
+    "FotaAgent" "SOAgent7" "SOAgent75" "SOAgent76" "SOAgent77"
+    "OMCAgent5" "AppUpdateCenter" "SystemUpdate" "GalaxyBetaService"
+    # Bixby Voice bloat ONLY (keeps BixbyInterpreter & VisionIntelligence for Galaxy AI!)
+    "Bixby" "BixbyWakeup" "BixbyService" "SystemUIBixby2" "SettingsBixby"
+    # Factory / diagnostic junk
+    "Cameralyzer" "FactoryCameraFB" "WlanTest" "HMT" "AutomationTest_FB"
+    "FactoryTestProvider" "FacAtFunction" "serviceModeApp_FB"
+    # Preinstalled third-party stubs (user can install fresh from Play Store if wanted)
+    "OneDrive_Samsung_v3" "OfficeMobile_SamsungStub" "Microsoft_Office_Stub"
+    "LinkedIn_SamsungStub" "Netflix_stub" "Spotify_stub" "SmartSwitchStub"
+    "FBAppManager_NS" "FBInstaller_NS" "FBServices"
+    "MetaAppInstaller" "MetaAppManager" "MetaServices"
+    "Chrome" "Maps" "Gmail2" "Duo" "DuoStub" "BardShell" "AssistantShell"
+    "PlayAutoInstallConfig" "AndroidAutoStub" "FamilyLinkParentalControls"
+)
+
+REMOVED_COUNT=0
+for root in "$SYS_ROOT" "$PROD_ROOT" "$SEXT_ROOT"; do
+    [ -n "$root" ] && [ -d "$root" ] || continue
+    for tier in app priv-app; do
+        [ -d "${root}/${tier}" ] || continue
+        for bloat in "${SAFE_BLOAT_DIRS[@]}"; do
+            target="${root}/${tier}/${bloat}"
+            if [ -d "$target" ]; then
+                rm -rf "$target"
+                REMOVED_COUNT=$((REMOVED_COUNT + 1))
+            fi
+        done
+    done
 done
+echo "[OK] Surgically removed ${REMOVED_COUNT} Samsung/third-party bloatware folders."
+
+# Also scrub incompatible Snapdragon/Exynos2200 hardware-NPU-only HAL libs across the whole tree
+# (crucial when using SM-X716B Tab S9 5G directly as primary base on Exynos 9611!)
+for root in "$SYS_ROOT" "$PROD_ROOT" "$SEXT_ROOT"; do
+    [ -n "$root" ] && [ -d "$root" ] || continue
+    find "$root" -type f \( -iname "*libqnn*.so" -o -iname "*libsnpe*.so" -o -iname "*hexagon*.so" -o -iname "*libenn_*.so" \) -delete 2>/dev/null || true
+done
+echo "[OK] Scrubbed incompatible Snapdragon/flagship hardware-NPU-only .so libraries."
 
 echo "=== [3/4] Writing verified SM-P615 Tablet, LTE RIL, Mali GPU, Linux 4.14 & 4GB RAM props ==="
 python3 - "${SYS_ROOT}/build.prop" "${PROD_ROOT}/etc/build.prop" "$SIM_SLOTS_COUNT" <<'PYEOF'
 import pathlib
-import re
 import sys
 
 sys_prop_path = pathlib.Path(sys.argv[1])
@@ -78,7 +126,7 @@ def upsert_props(path: pathlib.Path, updates: dict[str, str]) -> None:
         else:
             out.append(line)
     out.append("")
-    out.append("# === SM-P615 (gta4xl) One UI 8 + Galaxy AI Verified Props ===")
+    out.append("# === SM-P615 (gta4xl) One UI 8+ & Galaxy AI Verified Props ===")
     for k, v in updates.items():
         if k not in seen:
             out.append(f"{k}={v}")
@@ -96,7 +144,7 @@ sys_updates = {
     # KnoxPatch ICCC & WFD HDCP fix
     "ro.config.iccc_version": "",
     "wlan.wfd.hdcp": "disable",
-    # Exynos 9611 Mali-G72 MP3 & SurfaceFlinger stability on One UI 8
+    # Exynos 9611 Mali-G72 MP3 & SurfaceFlinger smoothness
     "ro.hardware.egl": "mali",
     "debug.sf.disable_client_composition_cache": "1",
     "debug.sf.enable_hwc_vds": "0",
@@ -107,7 +155,7 @@ sys_updates = {
     "ro.kernel.ebpf.supported": "false",
     "bpf.progs_loaded": "1",
     "persist.bluetooth.a2dp_offload.disabled": "true",
-    # 4GB RAM multitasking tuning for Samsung Notes + PDF + Cloud Galaxy AI
+    # 4GB RAM / 64GB storage multitasking tuning for Samsung Notes + PDF + Cloud Galaxy AI
     "dalvik.vm.heapstartsize": "8m",
     "dalvik.vm.heapgrowthlimit": "256m",
     "dalvik.vm.heapsize": "512m",
@@ -143,4 +191,4 @@ XMLEOF
     echo "Created com.sec.feature.spen_usp_level4.xml"
 fi
 
-echo "[OK] SM-P615 4GB-RAM & Tablet LTE tuning applied."
+echo "[OK] SM-P615 surgical debloat & 4GB-RAM/64GB tuning applied."

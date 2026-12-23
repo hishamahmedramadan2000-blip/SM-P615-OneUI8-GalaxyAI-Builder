@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">تحديث البرنامج</string>
+    <string name="subtitle_channel">SM-P615 • قناة تحديثات One UI المخصصة لجهازك</string>
+    <string name="btn_download_install">تنزيل وتثبيت</string>
+    <string name="btn_download_now">تنزيل التحديث</string>
+    <string name="btn_install_now">التثبيت الآن (إعادة التشغيل للريكفري)</string>
+    <string name="status_idle">اضغط «تنزيل وتثبيت» للتحقق من وجود إصدار أحدث مخصص لجهازك SM-P615.</string>
+    <string name="status_checking">جارٍ التحقق من وجود تحديثات…</string>
+    <string name="status_up_to_date">برنامجك محدّث إلى آخر إصدار.</string>
+    <string name="status_available">يتوفر تحديث جديد للبرنامج</string>
+    <string name="status_downloading">جارٍ تنزيل حزمة التحديث…</string>
+    <string name="status_verifying">جارٍ فحص بصمة الأمان SHA-256…</string>
+    <string name="status_ready">تم التحقق بنجاح! اضغط «التثبيت الآن» لإعادة التشغيل للريكفري وتثبيت التحديث بدون مسح بياناتك.</string>
+    <string name="label_current">الإصدار الحالي</string>
+    <string name="label_whats_new">ما الجديد</string>
+</resources>

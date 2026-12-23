@@ -177,7 +177,7 @@ def run_tree_checks(suite: VerificationSuite, firm_dir: pathlib.Path) -> None:
         f"spen_usp_xml={len(spen_xmls)}, AirCommand_dirs={len(aircmd_dirs)}",
     )
 
-    # Gate 6: Priv-app permissions whitelist XML valid & forbidden NPU HAL libs absent
+    # Gate 6: Priv-app permissions whitelist, bloatware hygiene & forbidden NPU HAL libs absent
     priv_xml = perm_dir / "privapp-permissions-p615-galaxyai.xml"
     bad_npu = [
         p.name
@@ -185,6 +185,15 @@ def run_tree_checks(suite: VerificationSuite, firm_dir: pathlib.Path) -> None:
         if root.is_dir()
         for p in root.rglob("*.so")
         if any(tok in p.name.lower() for tok in ("libqnn", "libsnpe", "libenn_", "hexagon"))
+    ]
+    leftover_bloat = [
+        p.name
+        for root in (sys_root, prod_root, sext_root)
+        if root.is_dir()
+        for tier in ("app", "priv-app")
+        if (root / tier).is_dir()
+        for p in (root / tier).iterdir()
+        if p.is_dir() and p.name in ("ARZone", "SamsungFree", "GameHome", "KnoxGuard", "FotaAgent", "FBServices")
     ]
     xml_ok = False
     if priv_xml.is_file():
@@ -194,9 +203,9 @@ def run_tree_checks(suite: VerificationSuite, firm_dir: pathlib.Path) -> None:
         except Exception:
             xml_ok = False
     suite.check(
-        "Gate 06: Priv-app permission whitelist & NPU lib hygiene",
-        xml_ok and not bad_npu,
-        f"privapp_xml_valid={xml_ok}, incompatible_hw_npu_libs={bad_npu or 'NONE'}",
+        "Gate 06: Priv-app whitelist, debloat hygiene & NPU lib filter",
+        xml_ok and not bad_npu and not leftover_bloat,
+        f"privapp_xml_valid={xml_ok}, leftover_bloat={leftover_bloat or 'NONE'}, incompatible_hw_npu_libs={bad_npu or 'NONE'}",
     )
 
 

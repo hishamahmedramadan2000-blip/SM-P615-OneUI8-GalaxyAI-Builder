@@ -1,31 +1,37 @@
-name: Build Verified One UI 8 + Galaxy AI ROM for SM-P615
+name: Build Verified One UI + Galaxy AI ROM & On-Device OTA for SM-P615
 
 on:
+  # On-demand ONLY (no forced daily/monthly spam): triggers whenever YOU want a new verified SM-P615 release!
   workflow_dispatch:
     inputs:
-      STOCK_CSC:
-        description: "Your SM-P615 CSC region (EGY matches your P615XXSAFYD1 tablet; auto-fallbacks to DBT)"
-        required: true
-        default: "EGY"
-
       TARGET_DEVICE:
-        description: "Primary One UI 8.0 Tablet LTE Base (SM-P625 = Tab S6 Lite 2024 LTE)"
+        description: "Primary One UI Tablet Base (SM-X716B=Tab S9 5G Flagship w/ Native AI, SM-X516B=Tab S9 FE 5G, SM-P625=Tab S6 Lite 2024)"
         required: true
-        default: "SM-P625"
+        type: choice
+        options:
+          - "SM-X716B"
+          - "SM-X516B"
+          - "SM-P625"
+        default: "SM-X716B"
 
       TARGET_CSC_OR_URL:
-        description: "Primary Tablet Base CSC (ARO pinned to One UI 8.0 / Android 16)"
+        description: "Primary Base CSC (EUX for SM-X716B/SM-X516B, ARO for SM-P625)"
         required: true
-        default: "ARO"
+        default: "EUX"
 
       TARGET_FW_VERSION:
-        description: "Pinned One UI 8.0 firmware string for primary tablet base"
+        description: "Leave empty to auto-pull Samsung's newest One UI version, or pin a specific string"
         required: false
-        default: "P625XXS7CYK1/P625OXM7CYK1/P625XXS7CYK1/P625XXS7CYK1"
+        default: ""
 
       AI_DONOR_MODEL:
-        description: "Flagship One UI 8.0 Galaxy AI + Note Assist Donor (SM-X716B = Tab S9 5G; auto-fallbacks SM-S901B)"
+        description: "Flagship Galaxy AI + Note Assist Donor (SM-X716B=Tab S9 5G, SM-X526B=Tab S10 FE 5G 7yr, SM-S901B=S22)"
         required: true
+        type: choice
+        options:
+          - "SM-X716B"
+          - "SM-X526B"
+          - "SM-S901B"
         default: "SM-X716B"
 
       AI_DONOR_CSC:
@@ -33,8 +39,13 @@ on:
         required: true
         default: "EUX"
 
+      STOCK_CSC:
+        description: "Your SM-P615 stock CSC region (EGY matches your P615XXSAFYD1 tablet)"
+        required: true
+        default: "EGY"
+
       OUTPUT_FILESYSTEM:
-        description: "Read-only partition filesystem (erofs strongly required for 6.13GB super budget)"
+        description: "Read-only partition filesystem (erofs required for 6.13GB super / 64GB storage)"
         required: true
         type: choice
         options:
@@ -47,16 +58,25 @@ on:
         required: true
         default: "1"
 
+      PUBLISH_OTA_CHANNEL:
+        description: "Publish GitHub Release & update ota.json for your tablet's built-in Software Update app"
+        required: true
+        type: choice
+        options:
+          - "True"
+          - "False"
+        default: "True"
+
+permissions:
+  contents: write
+
 jobs:
   build-verified-p615-rom:
-    name: Build & Verify One UI 8 + Galaxy AI (SM-P615)
+    name: Build & Verify One UI + Galaxy AI + OTA (SM-P615)
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Maximize GitHub runner disk space
-        uses: rokibhasansagar/slimhub_actions@v25.42.5
-
-      - name: Checkout SM-P615 One UI 8 + Galaxy AI Builder
+      - name: Checkout SM-P615 One UI + Galaxy AI Builder
         uses: actions/checkout@v7
         with:
           path: builder
@@ -64,6 +84,18 @@ jobs:
       - name: Run local self-tests before starting build
         run: |
           python3 builder/tests/run_self_tests.py
+
+      - name: Compile native Samsung-style Software Update app (P615SoftwareUpdate.apk)
+        run: |
+          chmod +x builder/scripts/*.sh builder/scripts/*.py
+          bash builder/scripts/build_ota_updater_apk.sh \
+            --compile \
+            "$(pwd)/builder" \
+            "${{ github.repository }}" \
+            "/tmp/P615SoftwareUpdate.apk"
+
+      - name: Maximize GitHub runner disk space
+        uses: rokibhasansagar/slimhub_actions@v25.42.5
 
       - name: Clone QuantumROM firmware toolchain
         run: |
@@ -90,10 +122,14 @@ jobs:
             echo "QUANTUM_DIR=${QUANTUM_DIR}"
             echo "BUILDER_DIR=${BUILDER_DIR}"
             echo "STOCK_DEVICE=SM-P615"
-            echo "TARGET_DEVICE=${{ inputs.TARGET_DEVICE }}"
-            echo "TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK=${{ inputs.TARGET_CSC_OR_URL }}"
-            echo "TARGET_FW_VERSION=${{ inputs.TARGET_FW_VERSION }}"
-            echo "FIRM_DIR=${QUANTUM_DIR}/FW/${{ inputs.TARGET_DEVICE }}"
+            echo "STOCK_CSC_VAL=${{ inputs.STOCK_CSC || 'EGY' }}"
+            echo "TARGET_DEVICE=${{ inputs.TARGET_DEVICE || 'SM-P625' }}"
+            echo "TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK=${{ inputs.TARGET_CSC_OR_URL || 'ARO' }}"
+            echo "TARGET_FW_VERSION=${{ inputs.TARGET_FW_VERSION || '' }}"
+            echo "AI_DONOR_MODEL_VAL=${{ inputs.AI_DONOR_MODEL || 'SM-X716B' }}"
+            echo "AI_DONOR_CSC_VAL=${{ inputs.AI_DONOR_CSC || 'EUX' }}"
+            echo "SIM_SLOTS_VAL=${{ inputs.SIM_SLOTS_COUNT || '1' }}"
+            echo "FIRM_DIR=${QUANTUM_DIR}/FW/${{ inputs.TARGET_DEVICE || 'SM-P625' }}"
             echo "AI_DONOR_DIR=${QUANTUM_DIR}/FW/AI_DONOR"
             echo "OUT_DIR=${QUANTUM_DIR}/OUT"
             echo "WORK_DIR=${QUANTUM_DIR}/WORK"
@@ -101,7 +137,7 @@ jobs:
             echo "VNDKS_COLLECTION=${QUANTUM_DIR}/QuantumROM/vndks"
             echo "APKTOOL=${QUANTUM_DIR}/bin/java/apktool.jar"
             echo "USE_UI_8_TETHERING_APEX=True"
-            echo "OUTPUT_FILESYSTEM=${{ inputs.OUTPUT_FILESYSTEM }}"
+            echo "OUTPUT_FILESYSTEM=${{ inputs.OUTPUT_FILESYSTEM || 'erofs' }}"
             echo "DEBLOAT_ROM=True"
             echo "DEBLOAT_SAMSUNG_BIXBY=False"
             echo "DEBLOAT_SAMSUNG_DEX=False"
@@ -117,11 +153,11 @@ jobs:
           bash "$BUILDER_DIR/scripts/prepare_p615_device.sh" \
             "$QUANTUM_DIR" \
             "$BUILDER_DIR" \
-            "${{ inputs.STOCK_CSC }}" \
-            "${{ inputs.SIM_SLOTS_COUNT }}" \
+            "$STOCK_CSC_VAL" \
+            "$SIM_SLOTS_VAL" \
             "True" 2>&1 | tee "${OUT_DIR}/logs/step08_prepare_p615.log"
 
-      - name: Download & extract Primary One UI 8.0 Tablet Base (SM-P625) + apply SM-P615 stock profile
+      - name: Download & extract Primary Tablet Base (${{ inputs.TARGET_DEVICE }}) + apply SM-P615 profile
         working-directory: ${{ env.QUANTUM_DIR }}
         run: |
           set -o pipefail
@@ -129,14 +165,15 @@ jobs:
             source "${QUANTUM_DIR}/scripts/debloat.sh"
             source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
             mkdir -p "$FIRM_DIR"
-            if [ -n "${{ inputs.TARGET_FW_VERSION }}" ]; then
+            if [ -n "$TARGET_FW_VERSION" ]; then
                 "$samloader" download \
-                  --model "${{ inputs.TARGET_DEVICE }}" \
-                  --region "${{ inputs.TARGET_CSC_OR_URL }}" \
-                  --version "${{ inputs.TARGET_FW_VERSION }}" \
-                  --out-dir "$FIRM_DIR" || DOWNLOAD_FIRMWARE "${{ inputs.TARGET_DEVICE }}" "${{ inputs.TARGET_CSC_OR_URL }}" "$FIRM_DIR"
+                  --model "$TARGET_DEVICE" \
+                  --region "$TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK" \
+                  --version "$TARGET_FW_VERSION" \
+                  --out-dir "$FIRM_DIR" || DOWNLOAD_FIRMWARE "$TARGET_DEVICE" "$TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK" "$FIRM_DIR"
             else
-                DOWNLOAD_FIRMWARE "${{ inputs.TARGET_DEVICE }}" "${{ inputs.TARGET_CSC_OR_URL }}" "$FIRM_DIR"
+                echo "Auto-tracking latest official Samsung firmware for ${TARGET_DEVICE} (${TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK})..."
+                DOWNLOAD_FIRMWARE "$TARGET_DEVICE" "$TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK" "$FIRM_DIR"
             fi
             EXTRACT_FIRMWARE "$FIRM_DIR"
             EXTRACT_SUPER_IMG "$FIRM_DIR"
@@ -154,21 +191,28 @@ jobs:
             chmod -R u+rwX "$FIRM_DIR"
             rm -rf "$FIRM_DIR"/*.img
 
-            # Debloat & apply SM-P615 hardware profile BEFORE transplanting Flagship Galaxy AI
-            # so stock overlays/debloat never wipe or clobber transplanted Note Assist & AI packages!
             DEBLOAT "$FIRM_DIR"
             APPLY_STOCK_CONFIG "$STOCK_DEVICE" "$FIRM_DIR"
           } 2>&1 | tee "${OUT_DIR}/logs/step09_base_and_stock_config.log"
 
-      - name: Download, extract & transplant Flagship One UI 8.0 Galaxy AI + Note Assist Stack
+      - name: Download & transplant Flagship Galaxy AI + Note Assist Stack (${{ inputs.AI_DONOR_MODEL }})
         working-directory: ${{ env.QUANTUM_DIR }}
         run: |
           set -o pipefail
           {
+            if [ "$TARGET_DEVICE" = "$AI_DONOR_MODEL_VAL" ]; then
+                echo "[INFO] Primary base ${TARGET_DEVICE} already includes native Flagship Galaxy AI — skipping duplicate download!"
+                cp -f "$FIRM_DIR/system/system/etc/floating_feature.xml" "${OUT_DIR}/donor_ai_floating_feature.xml"
+                python3 "$BUILDER_DIR/scripts/inject_galaxy_ai_notes.py" \
+                  --target-dir "$FIRM_DIR" \
+                  --report-out "${OUT_DIR}/galaxy_ai_transplant_report.json"
+                exit 0
+            fi
+
             source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
             mkdir -p "$AI_DONOR_DIR"
             DONOR_OK=0
-            for pair in "${{ inputs.AI_DONOR_MODEL }}:${{ inputs.AI_DONOR_CSC }}" "SM-X716B:EUX" "SM-X710:EUX" "SM-S901B:EUX"; do
+            for pair in "${AI_DONOR_MODEL_VAL}:${AI_DONOR_CSC_VAL}" "SM-X716B:EUX" "SM-X526B:EUX" "SM-S901B:EUX"; do
                 D_MOD="${pair%%:*}"
                 D_CSC="${pair##*:}"
                 if "$samloader" check-update --model "$D_MOD" --region "$D_CSC" >/dev/null 2>&1; then
@@ -181,7 +225,7 @@ jobs:
                 fi
             done
             if [ "$DONOR_OK" -ne 1 ]; then
-                echo "Error: Could not download Flagship One UI 8.0 Galaxy AI donor firmware!"
+                echo "Error: Could not download Flagship Galaxy AI donor firmware!"
                 exit 1
             fi
             EXTRACT_FIRMWARE "$AI_DONOR_DIR"
@@ -211,14 +255,13 @@ jobs:
             rm -rf "$AI_DONOR_DIR"
           } 2>&1 | tee "${OUT_DIR}/logs/step10_galaxy_ai_transplant.log"
 
-      - name: Apply Galaxy AI Smali hooks, KnoxPatch, VNDK v33, 4GB-RAM tuning & Stage 1 Gate
+      - name: Apply Galaxy AI Smali hooks, KnoxPatch, Software Update App, 75+ Debloat & Stage 1 Gate
         working-directory: ${{ env.QUANTUM_DIR }}
         run: |
           set -o pipefail
           {
             source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
 
-            # Patch SSRM for Exynos 9611 thermal policy (if present)
             if [ -f "$FIRM_DIR/system/system/framework/ssrm.jar" ]; then
                 rm -rf "$WORK_DIR/ssrm"
                 DECOMPILE "$APKTOOL" "$FIRM_DIR/system/system/framework" "$FIRM_DIR/system/system/framework/ssrm.jar" "$WORK_DIR"
@@ -233,7 +276,7 @@ jobs:
 
             INSTALL_FRAMEWORK "$APKTOOL" "$FIRM_DIR/system/system/framework/framework-res.apk"
 
-            # 1. Patch framework.jar: Per-App SM-X716B Flagship Tablet Galaxy AI / Note Assist Identity Hook
+            # 1. Patch framework.jar: Per-App SM-X716B Flagship Tablet Galaxy AI / Note Assist Hook
             rm -rf "$WORK_DIR/framework"
             DECOMPILE "$APKTOOL" "$FIRM_DIR/system/system/framework" "$FIRM_DIR/system/system/framework/framework.jar" "$WORK_DIR"
             python3 "$BUILDER_DIR/scripts/patch_framework_galaxy_ai.py" --framework-dir "$WORK_DIR/framework"
@@ -241,7 +284,7 @@ jobs:
             mv -f "$WORK_DIR/framework.jar" "$FIRM_DIR/system/system/framework/"
             rm -rf "$WORK_DIR/framework"
 
-            # 2. Patch samsungkeystoreutils.jar: KnoxPatch AttestParameterSpec integrity bypass
+            # 2. Patch samsungkeystoreutils.jar: KnoxPatch integrity bypass
             if [ -f "$FIRM_DIR/system/system/framework/samsungkeystoreutils.jar" ]; then
                 rm -rf "$WORK_DIR/samsungkeystoreutils"
                 DECOMPILE "$APKTOOL" "$FIRM_DIR/system/system/framework" "$FIRM_DIR/system/system/framework/samsungkeystoreutils.jar" "$WORK_DIR"
@@ -262,7 +305,6 @@ jobs:
             mv -f "$WORK_DIR/services.jar" "$FIRM_DIR/system/system/framework/"
             rm -rf "$WORK_DIR/services"
 
-            # Verify recompiled framework JAR DEX headers immediately
             python3 "$BUILDER_DIR/scripts/patch_framework_galaxy_ai.py" \
               --verify-jar "$FIRM_DIR/system/system/framework/framework.jar" \
               --verify-jar "$FIRM_DIR/system/system/framework/services.jar"
@@ -271,14 +313,22 @@ jobs:
             PATCH_SELINUX "$FIRM_DIR"
             DISABLE_SECURITY "$FIRM_DIR"
 
-            # Install Exynos 9611 VNDK v33 APEX into resolved system_ext location
+            # Install Exynos 9611 VNDK v33 APEX
             TARGET_SYS_EXT_DIR="$(GET_SYSTEM_EXT_DIR "$FIRM_DIR")"
             [ -n "$TARGET_SYS_EXT_DIR" ] || TARGET_SYS_EXT_DIR="${FIRM_DIR}/system/system/system_ext"
-            echo "Installing Exynos 9611 VNDK v33 APEX into: ${TARGET_SYS_EXT_DIR}/apex"
             mkdir -p "${TARGET_SYS_EXT_DIR}/apex"
             rm -f "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v31.apex"
             cp -f "${QUANTUM_DIR}/P615_ASSETS/com.android.vndk.v33.apex" "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
             chmod 0644 "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
+
+            # Install dedicated Samsung-style Software Update app into /system/priv-app/
+            bash "$BUILDER_DIR/scripts/build_ota_updater_apk.sh" \
+              --install \
+              "/tmp/P615SoftwareUpdate.apk" \
+              "$FIRM_DIR" \
+              "${{ github.repository }}" \
+              "${{ github.run_number }}" \
+              "${TARGET_DEVICE} + ${AI_DONOR_MODEL_VAL} AI"
 
             # Merge authentic SM-P615 floating_feature.xml + Tablet Base + Flagship Galaxy AI keys
             DONOR_FF_ARG=()
@@ -289,9 +339,9 @@ jobs:
               "${DONOR_FF_ARG[@]}" \
               --output "$FIRM_DIR/system/system/etc/floating_feature.xml"
 
-            # Re-sync privapp-permissions after all app additions & tune for 4GB RAM / Tablet LTE
+            # Re-sync privapp-permissions, strip 75+ Samsung bloat apps & tune for 4GB RAM / 64GB
             python3 "$BUILDER_DIR/scripts/inject_galaxy_ai_notes.py" --target-dir "$FIRM_DIR"
-            bash "$BUILDER_DIR/scripts/tune_p615_performance.sh" "$FIRM_DIR" "${{ inputs.SIM_SLOTS_COUNT }}"
+            bash "$BUILDER_DIR/scripts/tune_p615_performance.sh" "$FIRM_DIR" "$SIM_SLOTS_VAL"
             bash "$BUILDER_DIR/scripts/patch_p615_cil.sh" "$FIRM_DIR" "$OUT_DIR"
 
             # HARD VERIFICATION GATE (Stage 1: Tree)
@@ -301,7 +351,7 @@ jobs:
               --out-dir "$OUT_DIR"
           } 2>&1 | tee "${OUT_DIR}/logs/step11_patch_and_verify_tree.log"
 
-      - name: Pack EROFS/ext4 images, compile SM-P615 kernel (with sdfat fix) & verify final Odin/TWRP builds
+      - name: Pack EROFS/ext4 images, compile SM-P615 kernel & verify final Odin/OTA builds
         working-directory: ${{ env.QUANTUM_DIR }}
         run: |
           set -o pipefail
@@ -309,8 +359,18 @@ jobs:
             source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
             B_ID="$(grep -m1 '^ro.system.build.id=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r')"
             B_V="$(grep -m1 '^ro.system.build.version.incremental=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r')"
-            BUILD_PROP "$FIRM_DIR" "system" "ro.build.display.id" "${B_ID} ${B_V}: OneUI 8 GalaxyAI SM-P615"
-            BUILD_PROP "$FIRM_DIR" "product" "ro.build.display.id" "${B_ID} ${B_V}: OneUI 8 GalaxyAI SM-P615"
+            A_REL="$(grep -m1 '^ro.system.build.version.release=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r')"
+            O_UI="$(grep -m1 '^ro.build.version.oneui=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r')"
+            S_PATCH="$(grep -m1 '^ro.build.version.security_patch=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r')"
+            {
+              echo "DETECTED_ANDROID=${A_REL:-16}"
+              echo "DETECTED_ONEUI=${O_UI:-80000}"
+              echo "DETECTED_SEC_PATCH=${S_PATCH:-2026-12}"
+              echo "DETECTED_BUILD_V=${B_V:-OneUI8}"
+            } >> "$GITHUB_ENV"
+
+            BUILD_PROP "$FIRM_DIR" "system" "ro.build.display.id" "${B_ID} ${B_V}: OneUI A${A_REL:-16} GalaxyAI SM-P615"
+            BUILD_PROP "$FIRM_DIR" "product" "ro.build.display.id" "${B_ID} ${B_V}: OneUI A${A_REL:-16} GalaxyAI SM-P615"
 
             BUILD_IMG "$FIRM_DIR" "all" "$OUTPUT_FILESYSTEM" "$OUT_DIR"
             rm -rf "$FIRM_DIR" "$WORK_DIR"
@@ -327,7 +387,7 @@ jobs:
               "$OUT_DIR" \
               "$OUTPUT_FILESYSTEM"
 
-            # HARD VERIFICATION GATE (Stage 2: Final 13/13 Images, Odin AP & Flashable ZIP)
+            # HARD VERIFICATION GATE (Stage 2: Final 13/13)
             python3 "$BUILDER_DIR/scripts/verify_rom_build.py" \
               --stage final \
               --out-dir "$OUT_DIR" \
@@ -347,7 +407,7 @@ jobs:
             ${{ env.OUT_DIR }}/VERIFICATION_REPORT.txt
             ${{ env.OUT_DIR }}/galaxy_ai_transplant_report.json
 
-      - name: Upload Verified SM-P615 One UI 8 + Galaxy AI ROM Artifact
+      - name: Upload Verified SM-P615 One UI + Galaxy AI ROM Artifact
         uses: actions/upload-artifact@v7
         with:
           name: OneUI8-GalaxyAI-SM-P615-Verified
@@ -361,3 +421,64 @@ jobs:
             ${{ env.OUT_DIR }}/boot.img
             ${{ env.OUT_DIR }}/dtbo.img
             ${{ env.OUT_DIR }}/vbmeta_disabled.img
+
+      - name: Publish Dedicated SM-P615 OTA Release & Update ota.json
+        if: ${{ inputs.PUBLISH_OTA_CHANNEL == 'True' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="p615-oneui-r${{ github.run_number }}"
+          OTA_ZIP="${OUT_DIR}/OneUI8-GalaxyAI-SM-P615-TWRP.zip"
+          OTA_SIZE_BYTES="$(stat -c%s "$OTA_ZIP")"
+          OTA_SIZE_MB="$((OTA_SIZE_BYTES / 1048576))"
+          OTA_SHA="$(sha256sum "$OTA_ZIP" | awk '{print $1}')"
+
+          ASSETS=(
+            "${OUT_DIR}/VERIFICATION_REPORT.txt"
+            "${OUT_DIR}/SHA256SUMS.txt"
+            "${OUT_DIR}/galaxy_ai_transplant_report.json"
+            "${OUT_DIR}/SM-P615-Odin-Recovery-Kit.tar"
+          )
+          DL_URL=""
+          # GitHub Release single asset ceiling is 2.0 GiB (2,147,483,648 bytes)
+          if [ "$OTA_SIZE_BYTES" -lt 2100000000 ]; then
+              ASSETS+=("$OTA_ZIP")
+              DL_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/OneUI8-GalaxyAI-SM-P615-TWRP.zip"
+          fi
+
+          gh release create "$TAG" \
+            --title "One UI (Android ${DETECTED_ANDROID}) + Galaxy AI for SM-P615 (Build #${{ github.run_number }})" \
+            --notes "Dedicated Verified Unofficial OTA for SM-P615 (4GB/64GB). Base: ${TARGET_DEVICE} + ${AI_DONOR_MODEL_VAL} Galaxy AI. Security Patch: ${DETECTED_SEC_PATCH}. Open the built-in **Software update** app on your tablet to download & install without wiping data!" \
+            "${ASSETS[@]}" || true
+
+          # Update ota.json so the tablet's Software Update app immediately detects this release!
+          cd "$BUILDER_DIR"
+          python3 - "$TAG" "$OTA_SIZE_MB" "$OTA_SHA" "$DL_URL" <<'PYEOF'
+          import datetime, json, os, pathlib, sys
+          tag, size_mb, sha, dl_url = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+          oneui_raw = int(os.environ.get("DETECTED_ONEUI", "80000") or "80000")
+          oneui_str = f"{oneui_raw // 10000}.{(oneui_raw % 10000) // 100}"
+          data = {
+              "device": "SM-P615",
+              "codename": "gta4xl",
+              "channel": "unofficial-dedicated",
+              "versionCode": int(os.environ.get("GITHUB_RUN_NUMBER", "1")),
+              "versionName": f"One UI {oneui_str} (Android {os.environ.get('DETECTED_ANDROID', '16')}) • Galaxy AI",
+              "androidVersion": os.environ.get("DETECTED_ANDROID", "16"),
+              "oneUiVersion": oneui_str,
+              "baseDevice": f"{os.environ.get('TARGET_DEVICE', 'SM-P625')} + {os.environ.get('AI_DONOR_MODEL_VAL', 'SM-X716B')} AI",
+              "securityPatch": os.environ.get("DETECTED_SEC_PATCH", "2026-12"),
+              "buildDate": datetime.date.today().isoformat(),
+              "sizeMB": size_mb,
+              "sha256": sha,
+              "downloadUrl": dl_url,
+              "changelog": f"- Base: {os.environ.get('TARGET_DEVICE')} ({os.environ.get('DETECTED_BUILD_V')}) + {os.environ.get('AI_DONOR_MODEL_VAL')} Galaxy AI (Note Assist)\n- 75+ Samsung bloatware apps removed for 4GB RAM / 64GB smoothness\n- Verified 13/13 CI gates (Zero errors)"
+          }
+          pathlib.Path("ota.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          PYEOF
+
+          git config user.name "SM-P615 OTA Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add ota.json
+          git commit -m "Publish SM-P615 OTA channel update (${TAG})" || true
+          git push origin main || true

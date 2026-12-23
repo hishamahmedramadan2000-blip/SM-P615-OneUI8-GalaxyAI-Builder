@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Software update</string>
+    <string name="subtitle_channel">SM-P615 • Dedicated Unofficial One UI Channel</string>
+    <string name="btn_download_install">Download and install</string>
+    <string name="btn_download_now">Download</string>
+    <string name="btn_install_now">Install now (Reboot to Recovery)</string>
+    <string name="status_idle">Tap "Download and install" to check your dedicated SM-P615 One UI update server.</string>
+    <string name="status_checking">Checking for updates…</string>
+    <string name="status_up_to_date">Your software is up to date.</string>
+    <string name="status_available">Software update available</string>
+    <string name="status_downloading">Downloading update package…</string>
+    <string name="status_verifying">Verifying SHA-256 integrity…</string>
+    <string name="status_ready">Verified and ready! Tap "Install now" to reboot into Recovery and flash without wiping data.</string>
+    <string name="label_current">Current version</string>
+    <string name="label_whats_new">What\'s new</string>
+</resources>

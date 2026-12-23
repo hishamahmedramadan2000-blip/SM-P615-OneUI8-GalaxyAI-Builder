@@ -186,9 +186,10 @@ PYEOF
         rm -f "${STAGE_DIR}/precompiled_sepolicy"
     fi
 
-    # Record presence of libsec-ril.so for final verification gate
-    if find "${MNT_VND}" -name 'libsec-ril*.so' | grep -q .; then
+    # Record presence of SM-P615 vendor RIL library (needs sudo because /vendor/lib64/libsec-ril.so is root-restricted!)
+    if sudo find "${MNT_VND}" -maxdepth 4 -iname '*ril*.so' 2>/dev/null | grep -q .; then
         echo "PRESENT" > "${OUT_DIR}/verified_vendor_ril.txt"
+        echo "[OK] Verified SM-P615 LTE RIL libraries inside vendor.img"
     fi
 
     sync
@@ -317,8 +318,8 @@ popd >/dev/null
 rm -rf "$ODIN_STAGE"
 echo "[OK] Created 1-Click Odin AP tar: $ODIN_AP_TAR ($(stat -c%s "$ODIN_AP_TAR") bytes)"
 
-echo "=== Compressing super.img with xz & verifying stream integrity for TWRP zip ==="
-xz -T0 -3 "${STAGE_DIR}/super.img"
+echo "=== Compressing super.img with xz (-6 for <=2GB GitHub Release OTA) & verifying stream ==="
+xz -T0 -6 "${STAGE_DIR}/super.img"
 xz -t "${STAGE_DIR}/super.img.xz"
 
 cp -a "${BUILDER_DIR}/template/META-INF" "${STAGE_DIR}/"

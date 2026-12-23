@@ -1,0 +1,409 @@
+package com.p615.softwareupdate;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.lang.reflect.Method;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Samsung One UI 8-styled Dedicated Software Update App for Galaxy Tab S6 Lite LTE (SM-P615).
+ * Checks user's personal GitHub ota.json on-demand (no daily/monthly spam), verifies SHA-256,
+ * downloads verified OTA ZIP directly on tablet, and reboots straight into Recovery for dirty-flash.
+ */
+public class MainActivity extends Activity {
+
+    private static final String DEFAULT_OTA_URL =
+            "https://raw.githubusercontent.com/__GITHUB_REPO__/main/ota.json";
+
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private TextView tvStatusTitle;
+    private TextView tvStatusBody;
+    private TextView tvWhatsNew;
+    private TextView tvCurrentInfo;
+    private ProgressBar progressBar;
+    private Button btnPrimary;
+
+    private String pendingDownloadUrl = "";
+    private String pendingSha256 = "";
+    private String pendingVersionName = "";
+    private File verifiedZipFile = null;
+
+    private String getSysProp(String key, String fallback) {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Method get = sp.getMethod("get", String.class, String.class);
+            String val = (String) get.invoke(null, key, fallback);
+            return (val == null || val.isEmpty()) ? fallback : val;
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
+    private int dp(int v) {
+        return (int) TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private GradientDrawable roundedBox(int fillColor, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillColor);
+        gd.setCornerRadius(dp(radiusDp));
+        return gd;
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        int bgColor = dark ? Color.parseColor("#010101") : Color.parseColor("#F6F6F8");
+        int cardColor = dark ? Color.parseColor("#17171A") : Color.parseColor("#FFFFFF");
+        int textPrimary = dark ? Color.parseColor("#FAFAFA") : Color.parseColor("#111114");
+        int textSecondary = dark ? Color.parseColor("#A1A1AA") : Color.parseColor("#52525B");
+        int samsungBlue = Color.parseColor("#0381FE");
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(bgColor);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(24), dp(40), dp(24), dp(36));
+        scroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // One UI large header
+        TextView header = new TextView(this);
+        header.setText(getString(R.string.app_name));
+        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+        header.setTypeface(Typeface.DEFAULT_BOLD);
+        header.setTextColor(textPrimary);
+        root.addView(header);
+
+        TextView sub = new TextView(this);
+        sub.setText(getString(R.string.subtitle_channel));
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        sub.setTextColor(samsungBlue);
+        sub.setPadding(0, dp(4), 0, dp(22));
+        root.addView(sub);
+
+        // Status Card (Samsung One UI 26dp rounded card)
+        LinearLayout statusCard = new LinearLayout(this);
+        statusCard.setOrientation(LinearLayout.VERTICAL);
+        statusCard.setBackground(roundedBox(cardColor, 24));
+        statusCard.setPadding(dp(20), dp(22), dp(20), dp(22));
+
+        tvStatusTitle = new TextView(this);
+        tvStatusTitle.setText(getString(R.string.btn_download_install));
+        tvStatusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        tvStatusTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvStatusTitle.setTextColor(textPrimary);
+        statusCard.addView(tvStatusTitle);
+
+        tvStatusBody = new TextView(this);
+        tvStatusBody.setText(getString(R.string.status_idle));
+        tvStatusBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvStatusBody.setTextColor(textSecondary);
+        tvStatusBody.setPadding(0, dp(8), 0, dp(14));
+        statusCard.addView(tvStatusBody);
+
+        tvWhatsNew = new TextView(this);
+        tvWhatsNew.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tvWhatsNew.setTextColor(textPrimary);
+        tvWhatsNew.setPadding(0, 0, 0, dp(14));
+        tvWhatsNew.setVisibility(View.GONE);
+        statusCard.addView(tvWhatsNew);
+
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+        pbLp.setMargins(0, 0, 0, dp(16));
+        statusCard.addView(progressBar, pbLp);
+
+        btnPrimary = new Button(this);
+        btnPrimary.setText(getString(R.string.btn_download_install));
+        btnPrimary.setTextColor(Color.WHITE);
+        btnPrimary.setAllCaps(false);
+        btnPrimary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        btnPrimary.setTypeface(Typeface.DEFAULT_BOLD);
+        btnPrimary.setBackground(roundedBox(samsungBlue, 26));
+        btnPrimary.setPadding(dp(20), dp(12), dp(20), dp(12));
+        btnPrimary.setGravity(Gravity.CENTER);
+        btnPrimary.setOnClickListener(v -> onPrimaryClicked());
+        statusCard.addView(btnPrimary, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(statusCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Spacer
+        View spacer = new View(this);
+        root.addView(spacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16)));
+
+        // Current Software Information Card (mirrors Samsung's Last Update card)
+        LinearLayout infoCard = new LinearLayout(this);
+        infoCard.setOrientation(LinearLayout.VERTICAL);
+        infoCard.setBackground(roundedBox(cardColor, 24));
+        infoCard.setPadding(dp(20), dp(20), dp(20), dp(20));
+
+        TextView infoTitle = new TextView(this);
+        infoTitle.setText(getString(R.string.label_current));
+        infoTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        infoTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        infoTitle.setTextColor(textPrimary);
+        infoCard.addView(infoTitle);
+
+        tvCurrentInfo = new TextView(this);
+        tvCurrentInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tvCurrentInfo.setTextColor(textSecondary);
+        tvCurrentInfo.setPadding(0, dp(8), 0, 0);
+        tvCurrentInfo.setText(buildCurrentDeviceSummary());
+        infoCard.addView(tvCurrentInfo);
+
+        root.addView(infoCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        setContentView(scroll);
+    }
+
+    private String buildCurrentDeviceSummary() {
+        String oneUiRaw = getSysProp("ro.build.version.oneui", "80000");
+        String oneUiHuman = oneUiRaw;
+        try {
+            int n = Integer.parseInt(oneUiRaw);
+            oneUiHuman = (n / 10000) + "." + ((n % 10000) / 100);
+        } catch (Exception ignored) {
+        }
+        String otaCode = getSysProp("ro.p615.ota.version_code", "1");
+        String baseDev = getSysProp("ro.p615.ota.base_device", "SM-P625 + Galaxy AI");
+        return "• Device: Galaxy Tab S6 Lite LTE (SM-P615)\n"
+                + "• One UI version: " + oneUiHuman + "\n"
+                + "• Android version: " + Build.VERSION.RELEASE + "\n"
+                + "• Build ID: " + Build.DISPLAY + "\n"
+                + "• Security patch: " + Build.VERSION.SECURITY_PATCH + "\n"
+                + "• Port Base: " + baseDev + "\n"
+                + "• Channel Build #: " + otaCode;
+    }
+
+    private void onPrimaryClicked() {
+        if (verifiedZipFile != null && verifiedZipFile.exists()) {
+            confirmRebootToRecovery();
+        } else if (!pendingDownloadUrl.isEmpty()) {
+            startDownload();
+        } else {
+            checkForUpdate();
+        }
+    }
+
+    private void checkForUpdate() {
+        btnPrimary.setEnabled(false);
+        progressBar.setIndeterminate(true);
+        progressBar.setVisibility(View.VISIBLE);
+        tvStatusTitle.setText(getString(R.string.status_checking));
+        tvStatusBody.setText("");
+
+        final String otaUrl = getSysProp("ro.p615.ota.url", DEFAULT_OTA_URL);
+        final int currentCode;
+        int parsed = 1;
+        try {
+            parsed = Integer.parseInt(getSysProp("ro.p615.ota.version_code", "1"));
+        } catch (Exception ignored) {
+        }
+        currentCode = parsed;
+
+        executor.execute(() -> {
+            try {
+                HttpURLConnection conn = (HttpURLConnection) new URL(otaUrl).openConnection();
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(15000);
+                conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/1.0");
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    throw new Exception("HTTP " + code);
+                }
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+
+                JSONObject obj = new JSONObject(sb.toString());
+                int remoteCode = obj.optInt("versionCode", 0);
+                String vName = obj.optString("versionName", "One UI Update");
+                String dlUrl = obj.optString("downloadUrl", "");
+                String sha = obj.optString("sha256", "");
+                String notes = obj.optString("changelog", "");
+                String secPatch = obj.optString("securityPatch", "");
+                int sizeMb = obj.optInt("sizeMB", 0);
+
+                mainHandler.post(() -> {
+                    progressBar.setVisibility(View.GONE);
+                    btnPrimary.setEnabled(true);
+                    if (remoteCode > currentCode && !dlUrl.isEmpty()) {
+                        pendingDownloadUrl = dlUrl;
+                        pendingSha256 = sha;
+                        pendingVersionName = vName;
+                        tvStatusTitle.setText(getString(R.string.status_available));
+                        tvStatusBody.setText(vName + " • Security patch: " + secPatch
+                                + (sizeMb > 0 ? " (" + sizeMb + " MB)" : ""));
+                        tvWhatsNew.setText(getString(R.string.label_whats_new) + ":\n" + notes);
+                        tvWhatsNew.setVisibility(View.VISIBLE);
+                        btnPrimary.setText(getString(R.string.btn_download_now));
+                    } else {
+                        tvStatusTitle.setText(getString(R.string.status_up_to_date));
+                        tvStatusBody.setText("Latest channel build #" + Math.max(remoteCode, currentCode)
+                                + " (" + vName + ")");
+                        btnPrimary.setText(getString(R.string.btn_download_install));
+                    }
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    progressBar.setVisibility(View.GONE);
+                    btnPrimary.setEnabled(true);
+                    tvStatusTitle.setText(getString(R.string.btn_download_install));
+                    tvStatusBody.setText("Could not reach update server: " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void startDownload() {
+        btnPrimary.setEnabled(false);
+        progressBar.setIndeterminate(false);
+        progressBar.setProgress(0);
+        progressBar.setVisibility(View.VISIBLE);
+        tvStatusTitle.setText(getString(R.string.status_downloading));
+        tvStatusBody.setText(pendingVersionName);
+
+        executor.execute(() -> {
+            try {
+                File dir = new File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        "SoftwareUpdate");
+                if (!dir.exists()) dir.mkdirs();
+                File outFile = new File(dir, "SM-P615-OneUI-Update.zip");
+
+                HttpURLConnection conn = (HttpURLConnection) new URL(pendingDownloadUrl).openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(30000);
+                long total = conn.getContentLengthLong();
+
+                try (BufferedInputStream in = new BufferedInputStream(conn.getInputStream());
+                     FileOutputStream out = new FileOutputStream(outFile)) {
+                    byte[] buf = new byte[65536];
+                    long downloaded = 0;
+                    int read;
+                    int lastPct = -1;
+                    while ((read = in.read(buf)) != -1) {
+                        out.write(buf, 0, read);
+                        downloaded += read;
+                        if (total > 0) {
+                            int pct = (int) ((downloaded * 100L) / total);
+                            if (pct != lastPct) {
+                                lastPct = pct;
+                                final int p = pct;
+                                mainHandler.post(() -> progressBar.setProgress(p));
+                            }
+                        }
+                    }
+                }
+
+                if (!pendingSha256.isEmpty()) {
+                    mainHandler.post(() -> {
+                        progressBar.setIndeterminate(true);
+                        tvStatusTitle.setText(getString(R.string.status_verifying));
+                    });
+                    MessageDigest md = MessageDigest.getInstance("SHA-256");
+                    try (FileInputStream fis = new FileInputStream(outFile)) {
+                        byte[] buf = new byte[65536];
+                        int r;
+                        while ((r = fis.read(buf)) != -1) md.update(buf, 0, r);
+                    }
+                    StringBuilder hex = new StringBuilder();
+                    for (byte b : md.digest()) hex.append(String.format("%02x", b));
+                    if (!hex.toString().equalsIgnoreCase(pendingSha256)) {
+                        outFile.delete();
+                        throw new SecurityException("SHA-256 checksum mismatch! Download aborted for safety.");
+                    }
+                }
+
+                verifiedZipFile = outFile;
+                mainHandler.post(() -> {
+                    progressBar.setVisibility(View.GONE);
+                    btnPrimary.setEnabled(true);
+                    tvStatusTitle.setText(pendingVersionName);
+                    tvStatusBody.setText(getString(R.string.status_ready)
+                            + "\nSaved: " + outFile.getAbsolutePath());
+                    btnPrimary.setText(getString(R.string.btn_install_now));
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    progressBar.setVisibility(View.GONE);
+                    btnPrimary.setEnabled(true);
+                    tvStatusTitle.setText("Download failed");
+                    tvStatusBody.setText(e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void confirmRebootToRecovery() {
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.btn_install_now))
+                .setMessage("Your tablet will reboot into Recovery. Select:\n"
+                        + "Install -> Download/SoftwareUpdate/SM-P615-OneUI-Update.zip\n"
+                        + "(Do NOT wipe Data — all your Samsung Notes and apps stay safe.)")
+                .setPositiveButton("Reboot Now", (d, w) -> {
+                    try {
+                        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                        if (pm != null) pm.reboot("recovery");
+                    } catch (Throwable t) {
+                        Toast.makeText(this,
+                                "Reboot manually into Recovery (Power + Vol Up) and flash "
+                                        + verifiedZipFile.getName(),
+                                Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("Later", null)
+                .show();
+    }
+}
