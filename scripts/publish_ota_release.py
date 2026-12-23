@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 
 SINGLE_ASSET_MAX = 1_980_000_000  # 1.84 GiB safe margin below GitHub's 2.0 GiB ceiling
-CHUNK_BYTES = 1800 * 1024 * 1024  # 1800 MiB per chunk
+CHUNK_BYTES = 1400 * 1024 * 1024  # 1400 MiB per chunk (mobile Wi-Fi friendly & well below 2 GiB cap)
 
 
 def gh_api(token: str, method: str, url: str, payload: dict | None = None) -> tuple[int, dict]:
@@ -52,7 +52,7 @@ def upload_release_asset(token: str, upload_url_template: str, file_path: pathli
     url = f"{base_upload}?name={urllib.parse.quote(file_path.name)}"
     size = file_path.stat().st_size
     print(f"Uploading release asset {file_path.name} ({size:,} bytes)...")
-    # Use curl for low-memory streaming upload of multi-GB assets
+    # Use curl -T (--upload-file) with -X POST so multi-GB chunks stream directly from disk (zero RAM spike!)
     cmd = [
         "curl",
         "-fsSL",
@@ -66,8 +66,8 @@ def upload_release_asset(token: str, upload_url_template: str, file_path: pathli
         "Accept: application/vnd.github+json",
         "-H",
         "Content-Type: application/octet-stream",
-        "--data-binary",
-        f"@{file_path}",
+        "-T",
+        str(file_path),
         url,
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
