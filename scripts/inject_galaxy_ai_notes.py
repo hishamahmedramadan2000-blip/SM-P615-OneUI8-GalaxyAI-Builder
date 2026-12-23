@@ -80,6 +80,26 @@ AI_NOTES_PACKAGE_PREFIXES = (
     "com.sec.android.mimage.photoretouching",
 )
 
+# Core Android system folders that must NEVER be overwritten during Galaxy AI transplant
+NEVER_TRANSPLANT_FOLDERS = {
+    "IntentResolver",
+    "PermissionController",
+    "GooglePermissionController",
+    "SystemUI",
+    "SecSettings",
+    "PackageInstaller",
+    "GooglePackageInstaller",
+    "Telecom",
+    "TeleService",
+    "DocumentsUI",
+    "ExternalStorageProvider",
+    "MediaProvider",
+    "InputDevices",
+    "NetworkStack",
+    "CaptivePortalLogin",
+    "ExtServices",
+}
+
 # Hardware-locked NPU/DSP binary substrings that MUST NOT be copied onto Exynos 9611
 FORBIDDEN_HW_NPU_LIB_PATTERNS = (
     "qnn",
@@ -151,6 +171,66 @@ def extract_utf16_or_utf8_strings_from_axml(axml_bytes: bytes) -> list[str]:
     return strings
 
 
+def read_target_sdk(target_dir: pathlib.Path) -> int | None:
+    """Read target ROM ro.system.build.version.sdk from system/system/build.prop."""
+    for cand in (target_dir / "system" / "system" / "build.prop", target_dir / "system" / "build.prop"):
+        if cand.is_file():
+            for line in cand.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("ro.system.build.version.sdk="):
+                    val = line.split("=", 1)[1].strip()
+                    if val.isdigit():
+                        return int(val)
+    return None
+
+
+def inspect_apk_badging(apk_path: pathlib.Path, aapt_bin: str | None) -> tuple[str, int | None]:
+    """Return (package_name, min_sdk_version) via aapt2/aapt dump badging or plain-text test XML."""
+    if aapt_bin:
+        try:
+            res = subprocess.run(
+                [aapt_bin, "dump", "badging", str(apk_path)],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout:
+                pkg = ""
+                min_sdk = None
+                for line in res.stdout.splitlines():
+                    if line.startswith("package:"):
+                        m = re.search(r"name='([^']+)'", line)
+                        if m:
+                            pkg = m.group(1)
+                    elif line.startswith("sdkVersion:"):
+                        m = re.search(r"'(\d+)'", line)
+                        if m:
+                            min_sdk = int(m.group(1))
+                if pkg or min_sdk is not None:
+                    return pkg, min_sdk
+        except Exception:
+            pass
+
+    # Fallback ONLY for plain-text XML manifests in unit tests (never guess from binary AXML <queries>!)
+    try:
+        with zipfile.ZipFile(apk_path, "r") as zf:
+            if "AndroidManifest.xml" in zf.namelist():
+                raw = zf.read("AndroidManifest.xml")
+                if raw.lstrip().startswith(b"<"):
+                    root = ET.fromstring(raw.decode("utf-8", errors="replace"))
+                    pkg = root.attrib.get("package", "")
+                    min_sdk = None
+                    for elem in root.iter():
+                        if elem.tag.endswith("uses-sdk"):
+                            for k, v in elem.attrib.items():
+                                if k.endswith("minSdkVersion") and v.isdigit():
+                                    min_sdk = int(v)
+                    return pkg, min_sdk
+    except Exception:
+        pass
+    return "", None
+
+
 def inspect_apk(apk_path: pathlib.Path, aapt2_bin: str | None) -> tuple[str, set[str]]:
     """Return (package_name, set_of_requested_permissions) for an APK."""
     if aapt2_bin:
@@ -179,7 +259,7 @@ def inspect_apk(apk_path: pathlib.Path, aapt2_bin: str | None) -> tuple[str, set
             pass
 
     # Fallback: inspect AndroidManifest.xml inside APK zip directly
-    pkg = ""
+    pkg, _min_sdk = inspect_apk_badging(apk_path, aapt2_bin)
     perms = set()
     try:
         with zipfile.ZipFile(apk_path, "r") as zf:
@@ -187,7 +267,7 @@ def inspect_apk(apk_path: pathlib.Path, aapt2_bin: str | None) -> tuple[str, set
                 raw = zf.read("AndroidManifest.xml")
                 if raw.lstrip().startswith(b"<"):
                     root = ET.fromstring(raw.decode("utf-8", errors="replace"))
-                    pkg = root.attrib.get("package", "")
+                    pkg = pkg or root.attrib.get("package", "")
                     for elem in root.iter():
                         if elem.tag.endswith("uses-permission") or elem.tag.endswith("uses-permission-sdk-23"):
                             for k, v in elem.attrib.items():
@@ -198,13 +278,6 @@ def inspect_apk(apk_path: pathlib.Path, aapt2_bin: str | None) -> tuple[str, set
                     for s in pool:
                         if ".permission." in s and " " not in s:
                             perms.add(s)
-                        elif (
-                            not pkg
-                            and s.startswith(("com.samsung.", "com.sec.", "com.google.android.aicore", "com.osp."))
-                            and ".permission." not in s
-                            and "/" not in s
-                        ):
-                            pkg = s
     except Exception:
         pass
     return pkg, perms
@@ -274,7 +347,9 @@ def transplant_galaxy_ai(
         raise RuntimeError(f"Target system root not found under {target_dir}")
 
     transplanted: list[dict] = []
+    skipped_sdk: list[dict] = []
     transplanted_pkgs: set[str] = set()
+    target_sdk = read_target_sdk(target_dir)
 
     for part_name, d_root in donor_roots.items():
         t_root = target_roots.get(part_name, target_roots["system"])
@@ -285,15 +360,34 @@ def transplant_galaxy_ai(
             for app_folder in sorted(src_tier.iterdir()):
                 if not app_folder.is_dir():
                     continue
+                if app_folder.name in NEVER_TRANSPLANT_FOLDERS:
+                    continue
                 apks = sorted(app_folder.glob("*.apk"))
                 if not apks:
                     continue
 
                 folder_match = any(rx.match(app_folder.name) for rx in compiled_folder_regexes)
-                pkg_name, _perms = inspect_apk(apks[0], aapt2_bin)
+                pkg_name, min_sdk = inspect_apk_badging(apks[0], aapt2_bin)
+                if not pkg_name:
+                    pkg_name, _perms = inspect_apk(apks[0], aapt2_bin)
                 pkg_match = bool(pkg_name and pkg_name.startswith(AI_NOTES_PACKAGE_PREFIXES))
 
                 if not (folder_match or pkg_match):
+                    continue
+
+                # Never overwrite a working target APK with a donor APK requiring a newer Android SDK!
+                if target_sdk is not None and min_sdk is not None and min_sdk > target_sdk:
+                    skipped_sdk.append(
+                        {
+                            "folder": app_folder.name,
+                            "package": pkg_name or "unknown",
+                            "min_sdk": min_sdk,
+                            "target_sdk": target_sdk,
+                        }
+                    )
+                    print(
+                        f"[SKIP] {app_folder.name} ({pkg_name}) requires minSdk={min_sdk} > target SDK={target_sdk} — keeping target base copy"
+                    )
                     continue
 
                 dst_folder = t_root / app_tier / app_folder.name
@@ -306,6 +400,7 @@ def transplant_galaxy_ai(
                         "tier": app_tier,
                         "folder": app_folder.name,
                         "package": pkg_name or "unknown",
+                        "min_sdk": min_sdk,
                         "skipped_hw_npu_libs": skipped,
                     }
                 )
@@ -344,8 +439,10 @@ def transplant_galaxy_ai(
                     shutil.copy2(xf, t_xml_dir / xf.name)
 
     return {
+        "target_sdk": target_sdk,
         "transplanted_count": len(transplanted),
         "transplanted": transplanted,
+        "skipped_incompatible_sdk": skipped_sdk,
         "packages": sorted(transplanted_pkgs),
     }
 
@@ -442,8 +539,8 @@ def main() -> int:
     ap.add_argument("--report-out", type=pathlib.Path, default=None, help="JSON summary output path")
     args = ap.parse_args()
 
-    aapt2_bin = shutil.which("aapt2")
-    summary: dict = {"aapt2_used": bool(aapt2_bin)}
+    aapt2_bin = shutil.which("aapt2") or shutil.which("aapt")
+    summary: dict = {"aapt2_used": bool(aapt2_bin), "aapt_bin": aapt2_bin or "none"}
 
     if args.donor_dir and args.donor_dir.is_dir():
         summary["transplant"] = transplant_galaxy_ai(args.donor_dir, args.target_dir, aapt2_bin)

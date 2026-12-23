@@ -98,11 +98,12 @@ def test_floating_feature_merger_with_live_p615_xml(tmp: pathlib.Path) -> pathli
     return out_ff
 
 
-def make_mock_apk(apk_path: pathlib.Path, pkg_name: str, perms: list[str]) -> None:
+def make_mock_apk(apk_path: pathlib.Path, pkg_name: str, perms: list[str], min_sdk: int = 34) -> None:
     apk_path.parent.mkdir(parents=True, exist_ok=True)
     perm_lines = "\n".join(f'    <uses-permission android:name="{p}"/>' for p in perms)
     manifest = f"""<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{pkg_name}">
+    <uses-sdk android:minSdkVersion="{min_sdk}"/>
 {perm_lines}
 </manifest>
 """
@@ -137,13 +138,36 @@ def test_galaxy_ai_transplant_and_privapp_sync(tmp: pathlib.Path) -> pathlib.Pat
         "com.samsung.android.service.aircommand",
         ["android.permission.STATUS_BAR_SERVICE"],
     )
+    # Plant a forbidden system folder (IntentResolver) and an Android 17 (minSdk=37) APK that MUST be skipped!
+    make_mock_apk(
+        donor / "system/system/priv-app/IntentResolver/IntentResolver.apk",
+        "com.samsung.android.intellivoiceservice",
+        [],
+        min_sdk=36,
+    )
+    make_mock_apk(
+        donor / "system/system/priv-app/PhotoEditor_AIFull/PhotoEditor_AIFull.apk",
+        "com.sec.android.mimage.photoretouching",
+        [],
+        min_sdk=37,
+    )
 
-    # Target SM-P625 tree
+    # Target SM-P625 Android 16 (SDK 36) tree
     (target / "system/system/etc/permissions").mkdir(parents=True)
+    (target / "system/system/build.prop").write_text("ro.system.build.version.sdk=36\n", encoding="utf-8")
     (target / "product/etc").mkdir(parents=True)
 
     t_res = ai_inject.transplant_galaxy_ai(donor, target, aapt2_bin=None)
     assert_true(t_res["transplanted_count"] == 3, f"Expected 3 transplanted apps, got {t_res}")
+    assert_true(
+        not (target / "system/system/priv-app/IntentResolver").exists(),
+        "Core Android IntentResolver must NEVER be overwritten!",
+    )
+    assert_true(
+        not (target / "system/system/priv-app/PhotoEditor_AIFull").exists()
+        and len(t_res["skipped_incompatible_sdk"]) == 1,
+        f"Android 17 (minSdk=37) APK was NOT skipped on SDK 36 target: {t_res}",
+    )
     assert_true(
         not (target / "system/system/priv-app/SamsungNotes/lib/arm64/libqnn_htp_v73.so").exists(),
         "Forbidden Snapdragon QNN NPU lib was not filtered!",

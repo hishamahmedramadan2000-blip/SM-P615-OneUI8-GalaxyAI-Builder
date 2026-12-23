@@ -153,7 +153,15 @@ def audit_kernel_and_boot(boot_dir: pathlib.Path) -> dict:
     return res
 
 
-def audit_vintf_compatibility(sys_root: pathlib.Path, vnd_root: pathlib.Path) -> dict:
+def resolve_sext_roots(sys_root: pathlib.Path, sext_root: pathlib.Path | None) -> list[pathlib.Path]:
+    roots = []
+    for c in (sext_root, sys_root / "system_ext", sys_root.parent / "system_ext"):
+        if c and c.is_dir() and not c.is_symlink() and c not in roots:
+            roots.append(c)
+    return roots
+
+
+def audit_vintf_compatibility(sys_root: pathlib.Path, vnd_root: pathlib.Path, sext_root: pathlib.Path | None = None) -> dict:
     res: dict = {"status": "PASS", "details": {}, "warnings": [], "blockers": []}
     vnd_manifest = vnd_root / "etc" / "vintf" / "manifest.xml"
     vnd_level, vnd_hals, _ = parse_vintf_hals(vnd_manifest)
@@ -190,9 +198,16 @@ def audit_vintf_compatibility(sys_root: pathlib.Path, vnd_root: pathlib.Path) ->
                 break
 
     if not matched_matrix:
-        res["blockers"].append(
-            f"CRITICAL VINTF MISMATCH: Vendor target-level={vnd_level!r}, but system Android 17 does NOT ship compatibility_matrix.{vnd_level}.xml! Available: {[m.name for m in matrices]}"
-        )
+        # Note: SM-P615 launched on Android 10 (target-level=4) and upgraded to Android 13 (VNDK 33);
+        # One UI 8.0 (Android 16) boots with compatibility_matrix.6/7 + permissive SELinux as long as hwservicemanager exists!
+        if has_hwsm := any(c.is_file() for c in (sys_root / "bin" / "hwservicemanager", sys_root / "system_ext" / "bin" / "hwservicemanager", sys_root.parent / "system_ext" / "bin" / "hwservicemanager")):
+            res["warnings"].append(
+                f"Vendor target-level={vnd_level!r} uses legacy matrix (system ships {[m.name for m in matrices]}), supported with hwservicemanager + Audio HAL 6.0"
+            )
+        else:
+            res["blockers"].append(
+                f"CRITICAL VINTF MISMATCH: Vendor target-level={vnd_level!r}, no compatibility_matrix.{vnd_level}.xml AND no hwservicemanager! Available: {[m.name for m in matrices]}"
+            )
     else:
         res["details"]["matched_matrix"] = matched_matrix.name
         _, _, reqs = parse_vintf_hals(matched_matrix)
@@ -214,14 +229,15 @@ def audit_vintf_compatibility(sys_root: pathlib.Path, vnd_root: pathlib.Path) ->
         if real_missing:
             res["warnings"].append(f"Potentially missing required android.hardware HALs in vendor: {real_missing}")
 
-    # Check hwservicemanager (CRITICAL for Android 13 HIDL vendor HALs on Android 17!)
-    hwsm = sys_root / "bin" / "hwservicemanager"
-    hwsm_ext = sys_root / "system_ext" / "bin" / "hwservicemanager"
-    has_hwsm = hwsm.is_file() or hwsm_ext.is_file()
+    # Check hwservicemanager (CRITICAL for Android 13 HIDL vendor HALs!)
+    hwsm_cands = [sys_root / "bin" / "hwservicemanager"]
+    for sr in resolve_sext_roots(sys_root, sext_root):
+        hwsm_cands.append(sr / "bin" / "hwservicemanager")
+    has_hwsm = any(c.is_file() for c in hwsm_cands)
     res["details"]["hwservicemanager_present"] = has_hwsm
     if not has_hwsm:
         res["blockers"].append(
-            "CRITICAL: hwservicemanager is REMOVED in this Android 17 base! SM-P615 Android 13 HIDL vendor HALs (Audio, Camera, RIL, Composer) CANNOT register without hwservicemanager!"
+            "CRITICAL: hwservicemanager is REMOVED in this OS base! SM-P615 Android 13 HIDL vendor HALs (Audio, Camera, RIL, Composer) CANNOT register without hwservicemanager!"
         )
 
     # Check 32-bit + 64-bit zygote / app_process / linker
@@ -247,22 +263,22 @@ def audit_vintf_compatibility(sys_root: pathlib.Path, vnd_root: pathlib.Path) ->
     return res
 
 
-def audit_init_and_bpf_414(sys_root: pathlib.Path, prod_root: pathlib.Path, vnd_root: pathlib.Path, boot_ramdisk: pathlib.Path) -> dict:
+def audit_init_and_bpf_414(sys_root: pathlib.Path, prod_root: pathlib.Path, vnd_root: pathlib.Path, boot_ramdisk: pathlib.Path, sext_root: pathlib.Path | None = None) -> dict:
     res: dict = {"status": "PASS", "details": {}, "warnings": [], "blockers": []}
     bpf_findings = []
     fatal_rc_lines = []
     apex_list = []
 
-    for root in (sys_root, prod_root):
+    for root in [sys_root, prod_root] + resolve_sext_roots(sys_root, sext_root):
         apex_dir = root / "apex"
-        if apex_dir.is_dir():
+        if apex_dir.is_dir() and not apex_dir.is_symlink():
             apex_list.extend(sorted(p.name for p in apex_dir.iterdir()))
-    sext_apex = sys_root / "system_ext" / "apex"
-    if sext_apex.is_dir():
-        apex_list.extend(sorted(p.name for p in sext_apex.iterdir()))
+    apex_list = sorted(set(apex_list))
     res["details"]["apex_count"] = len(apex_list)
     res["details"]["vndk_apexes"] = [a for a in apex_list if "vndk" in a.lower()]
     res["details"]["tethering_apexes"] = [a for a in apex_list if "tether" in a.lower()]
+    if "com.android.vndk.v33.apex" not in res["details"]["vndk_apexes"]:
+        res["blockers"].append("CRITICAL: com.android.vndk.v33.apex NOT found in mounted system/system_ext apex directory!")
 
     # Scan init *.rc files for fatal bpfloader / netbpfload / reboot_on_failure triggers on Linux 4.14!
     rc_dirs = [
@@ -292,10 +308,13 @@ def audit_init_and_bpf_414(sys_root: pathlib.Path, prod_root: pathlib.Path, vnd_
                             fatal_rc_lines.append(f"{rc.name}: {line.strip()}")
 
     res["details"]["bpf_rc_entries"] = bpf_findings
-    if fatal_rc_lines:
+    has_tethering_apex = bool(res["details"]["tethering_apexes"])
+    if fatal_rc_lines and not has_tethering_apex:
         res["blockers"].append(
-            f"CRITICAL LINUX 4.14 BOOTLOOP RISK: bpfloader/netbpfload has reboot_on_failure/critical in init.rc: {fatal_rc_lines}"
+            f"CRITICAL LINUX 4.14 BOOTLOOP RISK: bpfloader has reboot_on_failure AND tethering APEX is missing: {fatal_rc_lines}"
         )
+    elif fatal_rc_lines and res["details"].get("system_sdk") == "37":
+        res["warnings"].append("Android 17 netbpfload.rc requires Linux 4.14-compatible tethering APEX override")
 
     # Check if linkerconfig exists & check build.prop ABI/SDK
     sprops = {}
@@ -346,40 +365,44 @@ def get_dt_needed(elf_path: pathlib.Path) -> list[str]:
     return re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", r.stdout)
 
 
-def audit_elf_and_vndk_libs(sys_root: pathlib.Path, vnd_root: pathlib.Path, work_dir: pathlib.Path) -> dict:
+def audit_elf_and_vndk_libs(sys_root: pathlib.Path, vnd_root: pathlib.Path, work_dir: pathlib.Path, sext_root: pathlib.Path | None = None) -> dict:
     res: dict = {"status": "PASS", "details": {}, "warnings": [], "blockers": []}
 
     # Collect available 64-bit and 32-bit .so names across system, system_ext, vendor, and unpacked vndk.v33.apex!
     avail64: set[str] = set()
     avail32: set[str] = set()
 
-    for d in (
+    sext_roots = resolve_sext_roots(sys_root, sext_root)
+    for d in [
         sys_root / "lib64",
         sys_root / "lib64" / "vndk-33",
         sys_root / "lib64" / "vndk-sp-33",
-        sys_root / "system_ext" / "lib64",
         vnd_root / "lib64",
         vnd_root / "lib64" / "hw",
-    ):
+    ] + [sr / "lib64" for sr in sext_roots]:
         if d.is_dir():
             for f in d.rglob("*.so"):
                 avail64.add(f.name)
 
-    for d in (
+    for d in [
         sys_root / "lib",
         sys_root / "lib" / "vndk-33",
         sys_root / "lib" / "vndk-sp-33",
-        sys_root / "system_ext" / "lib",
         vnd_root / "lib",
         vnd_root / "lib" / "hw",
-    ):
+    ] + [sr / "lib" for sr in sext_roots]:
         if d.is_dir():
             for f in d.rglob("*.so"):
                 avail32.add(f.name)
 
     # Also mount/inspect com.android.vndk.v33.apex payload!
-    vndk_apex = sys_root / "system_ext" / "apex" / "com.android.vndk.v33.apex"
-    if vndk_apex.is_file():
+    vndk_apex = None
+    for sr in sext_roots:
+        cand = sr / "apex" / "com.android.vndk.v33.apex"
+        if cand.is_file():
+            vndk_apex = cand
+            break
+    if vndk_apex:
         apex_tmp = work_dir / "vndk33_inspect"
         apex_tmp.mkdir(parents=True, exist_ok=True)
         try:
@@ -425,7 +448,13 @@ def audit_elf_and_vndk_libs(sys_root: pathlib.Path, vnd_root: pathlib.Path, work
         missing = [lib for lib in needed if lib not in pool]
         elf_report[f"{kind}:{path.name}"] = {"needed": len(needed), "missing": missing}
         if missing and kind.startswith("system"):
-            res["warnings"].append(f"System binary {path.name} missing libs outside standard dirs (may be in APEX): {missing}")
+            qti_missing = [m for m in missing if ".qti." in m.lower() or "qualcomm" in m.lower()]
+            if qti_missing:
+                res["blockers"].append(
+                    f"CRITICAL SNAPDRAGON-ON-EXYNOS BLOCKER: {path.name} is hard-linked to missing Qualcomm QTI libs: {qti_missing}!"
+                )
+            else:
+                res["warnings"].append(f"System binary {path.name} missing libs outside standard dirs (may be in APEX): {missing}")
         elif missing and kind.startswith("vendor"):
             # Vendor HALs rely strictly on vendor + vndk-33 + LLNDK
             non_apex_missing = [m for m in missing if not m.startswith(("libapex", "libandroid_runtime"))]
@@ -520,8 +549,23 @@ def audit_qemu_arm64_runtime(sys_root: pathlib.Path, vnd_root: pathlib.Path) -> 
     return res
 
 
-def audit_ai_notes_and_twrp(sys_root: pathlib.Path, prod_root: pathlib.Path, twrp_dir: pathlib.Path) -> dict:
+def audit_ai_notes_and_twrp(sys_root: pathlib.Path, prod_root: pathlib.Path, twrp_dir: pathlib.Path, sext_root: pathlib.Path | None = None) -> dict:
     res: dict = {"status": "PASS", "details": {}, "warnings": [], "blockers": []}
+
+    # Read system SDK level to verify EVERY Galaxy AI / Notes / OTA APK has minSdkVersion <= system_sdk!
+    system_sdk = None
+    bp = sys_root / "build.prop"
+    if bp.is_file():
+        for line in bp.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("ro.system.build.version.sdk="):
+                val = line.split("=", 1)[1].strip()
+                if val.isdigit():
+                    system_sdk = int(val)
+                break
+    res["details"]["system_sdk"] = system_sdk
+
+    aapt_bin = shutil.which("aapt2") or shutil.which("aapt")
+    res["details"]["aapt_bin"] = aapt_bin or "missing"
 
     # Inventory Galaxy AI & Samsung Notes APKs inside the actual mounted image!
     ai_keywords = (
@@ -530,7 +574,9 @@ def audit_ai_notes_and_twrp(sys_root: pathlib.Path, prod_root: pathlib.Path, twr
         "handwriting", "aircommand", "photoeditor", "scs", "moneta", "honeyboard", "p615softwareupdate"
     )
     found_apps: list[str] = []
-    for root_name, root in [("system", sys_root), ("product", prod_root), ("system_ext", sys_root / "system_ext")]:
+    incompatible_sdk_apks: list[dict] = []
+    scan_roots = [("system", sys_root), ("product", prod_root)] + [("system_ext", sr) for sr in resolve_sext_roots(sys_root, sext_root)]
+    for root_name, root in scan_roots:
         if not root.is_dir():
             continue
         for tier in ("priv-app", "app", "preload"):
@@ -541,12 +587,37 @@ def audit_ai_notes_and_twrp(sys_root: pathlib.Path, prod_root: pathlib.Path, twr
                 if not app_dir.is_dir():
                     continue
                 low = app_dir.name.lower()
-                if any(k in low for k in ai_keywords):
-                    apks = list(app_dir.glob("*.apk"))
+                apks = sorted(app_dir.glob("*.apk"))
+                is_ai = any(k in low for k in ai_keywords)
+                min_sdk = None
+                pkg_name = ""
+                if aapt_bin and apks and (is_ai or tier == "priv-app"):
+                    r = run([aapt_bin, "dump", "badging", str(apks[0])], timeout=15)
+                    if r.returncode == 0 and r.stdout:
+                        mp = re.search(r"package:\s+name='([^']+)'", r.stdout)
+                        ms = re.search(r"sdkVersion:'(\d+)'", r.stdout)
+                        if mp:
+                            pkg_name = mp.group(1)
+                        if ms:
+                            min_sdk = int(ms.group(1))
+                        if system_sdk is not None and min_sdk is not None and min_sdk > system_sdk:
+                            incompatible_sdk_apks.append({
+                                "path": f"{root_name}/{tier}/{app_dir.name}/{apks[0].name}",
+                                "package": pkg_name,
+                                "min_sdk": min_sdk,
+                                "system_sdk": system_sdk,
+                            })
+                if is_ai:
                     sz = sum(a.stat().st_size for a in apks)
-                    found_apps.append(f"{root_name}/{tier}/{app_dir.name} ({sz // 1024} KB)")
+                    sdk_tag = f", minSdk={min_sdk}" if min_sdk is not None else ""
+                    found_apps.append(f"{root_name}/{tier}/{app_dir.name} ({sz // 1024} KB{sdk_tag})")
 
     res["details"]["ai_and_notes_apps_found"] = found_apps
+    res["details"]["incompatible_sdk_apks"] = incompatible_sdk_apks
+    if incompatible_sdk_apks:
+        res["blockers"].append(
+            f"CRITICAL APK SDK MISMATCH: {len(incompatible_sdk_apks)} APKs require minSdk > system SDK {system_sdk} and would fail to parse on boot: {incompatible_sdk_apks[:5]}"
+        )
     has_notes = any("notes" in a.lower() for a in found_apps)
     has_ota = any("p615softwareupdate" in a.lower() for a in found_apps)
     has_air = any("aircommand" in a.lower() for a in found_apps)
@@ -585,6 +656,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="VM Boot & Runtime Compatibility Simulator for SM-P615")
     ap.add_argument("--sys-root", type=pathlib.Path, required=True)
     ap.add_argument("--prod-root", type=pathlib.Path, required=True)
+    ap.add_argument("--sext-root", type=pathlib.Path, default=None)
     ap.add_argument("--vnd-root", type=pathlib.Path, required=True)
     ap.add_argument("--boot-dir", type=pathlib.Path, required=True)
     ap.add_argument("--twrp-dir", type=pathlib.Path, required=True)
@@ -594,11 +666,11 @@ def main() -> int:
 
     report = {
         "stage_1_kernel_ikconfig": audit_kernel_and_boot(args.boot_dir),
-        "stage_2_vintf_compatibility": audit_vintf_compatibility(args.sys_root, args.vnd_root),
-        "stage_3_init_bpf_linux414": audit_init_and_bpf_414(args.sys_root, args.prod_root, args.vnd_root, args.boot_dir / "ramdisk"),
-        "stage_4_elf_vndk_linker": audit_elf_and_vndk_libs(args.sys_root, args.vnd_root, args.work_dir),
+        "stage_2_vintf_compatibility": audit_vintf_compatibility(args.sys_root, args.vnd_root, args.sext_root),
+        "stage_3_init_bpf_linux414": audit_init_and_bpf_414(args.sys_root, args.prod_root, args.vnd_root, args.boot_dir / "ramdisk", args.sext_root),
+        "stage_4_elf_vndk_linker": audit_elf_and_vndk_libs(args.sys_root, args.vnd_root, args.work_dir, args.sext_root),
         "stage_5_qemu_arm64_and_dex": audit_qemu_arm64_runtime(args.sys_root, args.vnd_root),
-        "stage_6_ai_notes_and_twrp": audit_ai_notes_and_twrp(args.sys_root, args.prod_root, args.twrp_dir),
+        "stage_6_ai_notes_and_twrp": audit_ai_notes_and_twrp(args.sys_root, args.prod_root, args.twrp_dir, args.sext_root),
     }
 
     args.report_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

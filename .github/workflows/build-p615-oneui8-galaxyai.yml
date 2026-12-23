@@ -5,19 +5,19 @@ on:
   workflow_dispatch:
     inputs:
       TARGET_DEVICE:
-        description: "Primary One UI Tablet Base (SM-X716B=Tab S9 5G Flagship w/ Native AI, SM-X516B=Tab S9 FE 5G, SM-P625=Tab S6 Lite 2024)"
+        description: "Primary Exynos One UI Tablet Base (SM-P625=Tab S6 Lite 2024 Exynos 1280 PROVEN BOOT, SM-X516B=Tab S9 FE Exynos)"
         required: true
         type: choice
         options:
-          - "SM-X716B"
-          - "SM-X516B"
           - "SM-P625"
-        default: "SM-X716B"
+          - "SM-X516B"
+          - "SM-X716B"
+        default: "SM-P625"
 
       TARGET_CSC_OR_URL:
-        description: "Primary Base CSC (EUX for SM-X716B/SM-X516B, ARO for SM-P625)"
+        description: "Primary Base CSC (ARO for SM-P625 One UI 8.0 Exynos, EUX for SM-X516B)"
         required: true
-        default: "EUX"
+        default: "ARO"
 
       TARGET_FW_VERSION:
         description: "Leave empty to auto-pull Samsung's newest One UI version, or pin a specific string"
@@ -25,14 +25,15 @@ on:
         default: ""
 
       AI_DONOR_MODEL:
-        description: "Flagship Galaxy AI + Note Assist Donor (SM-X716B=Tab S9 5G, SM-X526B=Tab S10 FE 5G 7yr, SM-S901B=S22)"
+        description: "Flagship One UI 8.0 (Android 16) Galaxy AI + Note Assist Donor (SM-X706B=Tab S8 5G Tablet AI, SM-S908B=S22 Ultra Exynos AI, SM-S901B=S22 Exynos AI)"
         required: true
         type: choice
         options:
-          - "SM-X716B"
-          - "SM-X526B"
+          - "SM-X706B"
+          - "SM-S908B"
           - "SM-S901B"
-        default: "SM-X716B"
+          - "SM-X716B"
+        default: "SM-X706B"
 
       AI_DONOR_CSC:
         description: "Flagship Galaxy AI Donor CSC"
@@ -126,7 +127,7 @@ jobs:
             echo "TARGET_DEVICE=${{ inputs.TARGET_DEVICE || 'SM-P625' }}"
             echo "TARGET_DEVICE_CSC_OR_DOWNLOAD_LINK=${{ inputs.TARGET_CSC_OR_URL || 'ARO' }}"
             echo "TARGET_FW_VERSION=${{ inputs.TARGET_FW_VERSION || '' }}"
-            echo "AI_DONOR_MODEL_VAL=${{ inputs.AI_DONOR_MODEL || 'SM-X716B' }}"
+            echo "AI_DONOR_MODEL_VAL=${{ inputs.AI_DONOR_MODEL || 'SM-X706B' }}"
             echo "AI_DONOR_CSC_VAL=${{ inputs.AI_DONOR_CSC || 'EUX' }}"
             echo "SIM_SLOTS_VAL=${{ inputs.SIM_SLOTS_COUNT || '1' }}"
             echo "FIRM_DIR=${QUANTUM_DIR}/FW/${{ inputs.TARGET_DEVICE || 'SM-P625' }}"
@@ -212,7 +213,7 @@ jobs:
             source "${QUANTUM_DIR}/scripts/QuantumRom.sh"
             mkdir -p "$AI_DONOR_DIR"
             DONOR_OK=0
-            for pair in "${AI_DONOR_MODEL_VAL}:${AI_DONOR_CSC_VAL}" "SM-X716B:EUX" "SM-X526B:EUX" "SM-S901B:EUX"; do
+            for pair in "${AI_DONOR_MODEL_VAL}:${AI_DONOR_CSC_VAL}" "SM-X706B:EUX" "SM-S908B:EUX" "SM-S901B:EUX"; do
                 D_MOD="${pair%%:*}"
                 D_CSC="${pair##*:}"
                 if "$samloader" check-update --model "$D_MOD" --region "$D_CSC" >/dev/null 2>&1; then
@@ -427,19 +428,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          OUI_RAW="${DETECTED_ONEUI:-90000}"
+          OUI_RAW="${DETECTED_ONEUI:-80000}"
           OUI_STR="$((OUI_RAW / 10000)).$(((OUI_RAW % 10000) / 100))"
-          TAG="SM-P615-OneUI${OUI_STR}-A${DETECTED_ANDROID:-17}-b${{ github.run_number }}"
+          TAG="SM-P615-OneUI${OUI_STR}-A${DETECTED_ANDROID:-16}-b${{ github.run_number }}"
           python3 "$BUILDER_DIR/scripts/publish_ota_release.py" \
             --repo "${{ github.repository }}" \
             --tag "$TAG" \
             --out-dir "$OUT_DIR" \
             --ota-json "$BUILDER_DIR/ota.json" \
             --version-code "${{ github.run_number }}" \
-            --android-version "${DETECTED_ANDROID:-17}" \
+            --android-version "${DETECTED_ANDROID:-16}" \
             --oneui-raw "$OUI_RAW" \
             --security-patch "${DETECTED_SEC_PATCH:-2026-12-05}" \
-            --build-id "${DETECTED_BUILD_V:-OneUI9}" \
+            --build-id "${DETECTED_BUILD_V:-OneUI8}" \
             --target-device "${TARGET_DEVICE}" \
             --ai-donor "${AI_DONOR_MODEL_VAL}"
 
