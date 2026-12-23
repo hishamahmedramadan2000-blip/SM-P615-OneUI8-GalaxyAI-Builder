@@ -26,10 +26,7 @@ GALAXY_AI_PROPS_HOOK_SMALI = r""".class public final Lio/p615/galaxyai/GalaxyAiP
 .super Ljava/lang/Object;
 .source "GalaxyAiPropsHook.java"
 
-.field private static volatile sSpoofFlagshipTablet:Z = false
-.field private static final FLAGSHIP_MODEL:Ljava/lang/String; = "SM-X716B"
-.field private static final FLAGSHIP_DEVICE:Ljava/lang/String; = "gts9"
-.field private static final FLAGSHIP_PRODUCT:Ljava/lang/String; = "gts9xxx"
+.field private static volatile sSpoofFlagshipTablet:Z
 
 .method public constructor <init>()V
     .locals 0
@@ -187,6 +184,7 @@ GALAXY_AI_PROPS_HOOK_SMALI = r""".class public final Lio/p615/galaxyai/GalaxyAiP
     .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_0
 
     :catch_0
+    move-exception v0
     return-void
 .end method
 
@@ -220,8 +218,11 @@ GALAXY_AI_PROPS_HOOK_SMALI = r""".class public final Lio/p615/galaxyai/GalaxyAiP
     invoke-static {v0, v1}, Lio/p615/galaxyai/GalaxyAiPropsHook;->setBuildField(Ljava/lang/String;Ljava/lang/Object;)V
     :try_end_0
     .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_0
+    goto :cond_done
 
     :catch_0
+    move-exception v0
+
     :cond_done
     return-void
 .end method
@@ -314,42 +315,38 @@ def replace_boolean_method_body(smali_text: str, method_sig_fragment: str, ret_t
 
 
 def patch_framework_dir(fw_dir: pathlib.Path) -> dict:
-    # 1. Place GalaxyAiPropsHook.smali in highest smali_classesN folder
+    # 1. Place GalaxyAiPropsHook.smali in a dedicated smali_classes{N+1} folder
+    #    so it NEVER overflows the 65,535 Dalvik method limit of an existing classesN.dex!
     smali_roots = sorted(
         [d for d in fw_dir.iterdir() if d.is_dir() and d.name.startswith("smali")],
-        key=lambda d: (0 if d.name == "smali" else int(re.sub(r"\D", "", d.name) or "1")),
+        key=lambda d: (1 if d.name == "smali" else int(re.sub(r"\D", "", d.name) or "1")),
     )
     if not smali_roots:
         raise RuntimeError(f"No smali* directories found in {fw_dir}")
 
-    hook_dst = smali_roots[-1] / "io" / "p615" / "galaxyai" / "GalaxyAiPropsHook.smali"
+    last_idx = 1 if smali_roots[-1].name == "smali" else int(re.sub(r"\D", "", smali_roots[-1].name) or "1")
+    new_smali_root = fw_dir / f"smali_classes{last_idx + 1}"
+    hook_dst = new_smali_root / "io" / "p615" / "galaxyai" / "GalaxyAiPropsHook.smali"
     hook_dst.parent.mkdir(parents=True, exist_ok=True)
     hook_dst.write_text(GALAXY_AI_PROPS_HOOK_SMALI.lstrip(), encoding="utf-8")
 
-    # 2. Hook android/app/Instrumentation.smali newApplication overloads
+    # 2. Hook android/app/Instrumentation.smali newApplication overloads (register-agnostic!)
     instr_file = find_smali_file(fw_dir, "android/app/Instrumentation.smali")
     instr_hooks = 0
     if instr_file:
         txt = instr_file.read_text(encoding="utf-8")
         if "GalaxyAiPropsHook" not in txt:
-            # Overload 1: newApplication(Ljava/lang/Class;Landroid/content/Context;)Landroid/app/Application; -> p1 is Context
-            txt, n1 = re.subn(
-                r"(invoke-virtual \{p0, p1\}, Landroid/app/Application;->attach\(Landroid/content/Context;\)V)",
-                r"\1\n\n    invoke-static {p1}, Lio/p615/galaxyai/GalaxyAiPropsHook;->init(Landroid/content/Context;)V",
+            txt, instr_hooks = re.subn(
+                r"(invoke-virtual \{[vp]\d+, ([vp]\d+)\}, Landroid/app/Application;->attach\(Landroid/content/Context;\)V)",
+                r"\1\n\n    invoke-static {\2}, Lio/p615/galaxyai/GalaxyAiPropsHook;->init(Landroid/content/Context;)V",
                 txt,
             )
-            # Overload 2: newApplication(Ljava/lang/ClassLoader;Ljava/lang/String;Landroid/content/Context;)Landroid/app/Application; -> p3 is Context
-            txt, n2 = re.subn(
-                r"(invoke-virtual \{p0, p3\}, Landroid/app/Application;->attach\(Landroid/content/Context;\)V)",
-                r"\1\n\n    invoke-static {p3}, Lio/p615/galaxyai/GalaxyAiPropsHook;->init(Landroid/content/Context;)V",
-                txt,
-            )
-            instr_hooks = n1 + n2
             instr_file.write_text(txt, encoding="utf-8")
         else:
             instr_hooks = 2
 
     # 3. Hook android/os/SemSystemProperties.smali get(String) and get(String, String)
+    #    Safely inserts AFTER .locals and any .param / .prologue directives!
     sem_file = find_smali_file(fw_dir, "android/os/SemSystemProperties.smali")
     sem_hooks = 0
     if sem_file:
@@ -360,19 +357,23 @@ def patch_framework_dir(fw_dir: pathlib.Path) -> dict:
                 "get(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
             ):
                 pat = re.compile(
-                    r"(^\.method\s+public\s+static\b[^\n]*" + re.escape(sig) + r"\n)(\s*\.locals\s+)(\d+)",
+                    r"(^\.method\s+public\s+static\b[^\n]*"
+                    + re.escape(sig)
+                    + r"\n)"
+                    + r"(\s*\.locals\s+)(\d+)(\n)"
+                    + r"((?:\s*\.(?:param\b[^\n]*(?:\n[\s\S]*?\n\s*\.end param)?|prologue|line\b[^\n]*)\n|\s*\n)*)",
                     re.MULTILINE,
                 )
 
                 def _inject_sem(m: re.Match) -> str:
                     cur_locals = max(int(m.group(3)), 1)
                     snippet = (
-                        f"{m.group(1)}{m.group(2)}{cur_locals}\n\n"
+                        f"{m.group(1)}{m.group(2)}{cur_locals}{m.group(4)}{m.group(5)}"
                         "    invoke-static {p0}, Lio/p615/galaxyai/GalaxyAiPropsHook;->onSystemPropertiesGet(Ljava/lang/String;)Ljava/lang/String;\n"
                         "    move-result-object v0\n"
                         "    if-eqz v0, :cond_p615_orig\n"
                         "    return-object v0\n"
-                        "    :cond_p615_orig"
+                        "    :cond_p615_orig\n"
                     )
                     return snippet
 

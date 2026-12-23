@@ -63,6 +63,9 @@ for rel in \
     "system/system/etc/selinux/plat_sepolicy.cil" \
     "system/system/etc/selinux/mapping/33.0.cil" \
     "system/system/etc/selinux/mapping/33.0.compat.cil" \
+    "system/system_ext/etc/selinux/system_ext_sepolicy.cil" \
+    "system/system_ext/etc/selinux/mapping/33.0.cil" \
+    "system/system_ext/etc/selinux/mapping/33.0.compat.cil" \
     "system/system/system_ext/etc/selinux/system_ext_sepolicy.cil" \
     "system/system/system_ext/etc/selinux/mapping/33.0.cil" \
     "system/system/system_ext/etc/selinux/mapping/33.0.compat.cil" \
@@ -73,7 +76,7 @@ for rel in \
     "product/etc/selinux/mapping/33.0.cil" \
     "product/etc/selinux/mapping/33.0.compat.cil"; do
     src="${FIRM_DIR}/${rel}"
-    if [ -f "$src" ]; then
+    if [ -f "$src" ] && [ ! -L "$(dirname "$src")" ]; then
         flat="$(echo "$rel" | tr '/' '_')"
         cp -f "$src" "${STAGE_DIR}/${flat}"
     fi
@@ -81,6 +84,7 @@ done
 
 for sha_rel in \
     "system/system/etc/selinux/plat_sepolicy_and_mapping.sha256" \
+    "system/system_ext/etc/selinux/system_ext_sepolicy_and_mapping.sha256" \
     "system/system/system_ext/etc/selinux/system_ext_sepolicy_and_mapping.sha256" \
     "system_ext/etc/selinux/system_ext_sepolicy_and_mapping.sha256" \
     "product/etc/selinux/product_sepolicy_and_mapping.sha256"; do

@@ -15,8 +15,13 @@ SIM_SLOTS_COUNT="${2:-1}"
 
 SYS_ROOT="${FIRM_DIR}/system/system"
 PROD_ROOT="${FIRM_DIR}/product"
-SEXT_ROOT="${FIRM_DIR}/system_ext"
-[ -d "$SEXT_ROOT" ] || SEXT_ROOT="${SYS_ROOT}/system_ext"
+SEXT_ROOT=""
+for cand in "${FIRM_DIR}/system_ext" "${FIRM_DIR}/system/system_ext" "${SYS_ROOT}/system_ext"; do
+    if [ ! -L "$cand" ] && [ -d "$cand" ]; then
+        SEXT_ROOT="$cand"
+        break
+    fi
+done
 
 echo "=== [1/4] Stripping precompiled oat/vdex/prof (frees ~1.4GB for Galaxy AI inside 6.13GB super) ==="
 for root in "$SYS_ROOT" "$PROD_ROOT" "$SEXT_ROOT"; do

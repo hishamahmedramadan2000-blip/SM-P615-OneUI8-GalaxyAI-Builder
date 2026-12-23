@@ -251,10 +251,12 @@ def resolve_partition_roots(firm_dir: pathlib.Path) -> list[tuple[str, pathlib.P
     if prod_root.is_dir():
         roots.append(("product", prod_root))
 
-    sext_root = firm_dir / "system_ext"
-    if not sext_root.is_dir() and (sys_root / "system_ext").is_dir():
-        sext_root = sys_root / "system_ext"
-    if sext_root.is_dir():
+    sext_root = None
+    for cand in (firm_dir / "system_ext", firm_dir / "system" / "system_ext", sys_root / "system_ext"):
+        if not cand.is_symlink() and cand.is_dir() and (cand / "etc").is_dir():
+            sext_root = cand
+            break
+    if sext_root is not None:
         roots.append(("system_ext", sext_root))
     return roots
 

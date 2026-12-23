@@ -191,12 +191,16 @@ def test_smali_patcher_and_dex_verifier(tmp: pathlib.Path, target_firm: pathlib.
 .super Ljava/lang/Object;
 .method public static whitelist get(Ljava/lang/String;)Ljava/lang/String;
     .locals 0
+    .param p0, "key"    # Ljava/lang/String;
+    .prologue
     invoke-static {p0}, Landroid/os/SystemProperties;->get(Ljava/lang/String;)Ljava/lang/String;
     move-result-object p0
     return-object p0
 .end method
 .method public static whitelist get(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
     .locals 0
+    .param p0, "key"    # Ljava/lang/String;
+    .param p1, "def"    # Ljava/lang/String;
     invoke-static {p0, p1}, Landroid/os/SystemProperties;->get(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
     move-result-object p0
     return-object p0
@@ -208,8 +212,15 @@ def test_smali_patcher_and_dex_verifier(tmp: pathlib.Path, target_firm: pathlib.
     res_fw = fw_patch.patch_framework_dir(fw_decomp)
     assert_true(res_fw["instrumentation_hooks"] == 2, f"Expected 2 Instrumentation hooks: {res_fw}")
     assert_true(res_fw["sem_system_properties_hooks"] == 2, f"Expected 2 SemSystemProperties hooks: {res_fw}")
+    assert_true("smali_classes7" in res_fw["hook_smali"], f"Expected dedicated smali_classes7 dex dir: {res_fw}")
     hook_txt = pathlib.Path(res_fw["hook_smali"]).read_text(encoding="utf-8")
     assert_true('"SM-X716B"' in hook_txt and '"com.samsung.android.app.notes"' in hook_txt, "Hook target missing")
+    assert_true("sSpoofFlagshipTablet:Z = false" not in hook_txt, "Invalid non-final smali field initializer found!")
+    sem_patched = (fw_decomp / "smali_classes3/android/os/SemSystemProperties.smali").read_text(encoding="utf-8")
+    assert_true(
+        sem_patched.index(".param p0") < sem_patched.index("GalaxyAiPropsHook"),
+        "Smali hook injected BEFORE .param directive (would fail apktool b)!",
+    )
 
     svc_decomp = tmp / "svc_decomp"
     dar = svc_decomp / "smali_classes2/com/android/server/knox/dar/DarManagerService.smali"

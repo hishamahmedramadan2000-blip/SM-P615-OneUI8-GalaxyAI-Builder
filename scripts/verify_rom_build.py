@@ -88,9 +88,11 @@ def verify_dex_jar(jar_path: pathlib.Path) -> tuple[bool, str]:
 def run_tree_checks(suite: VerificationSuite, firm_dir: pathlib.Path) -> None:
     sys_root = firm_dir / "system" / "system"
     prod_root = firm_dir / "product"
-    sext_root = firm_dir / "system_ext"
-    if not sext_root.is_dir():
-        sext_root = sys_root / "system_ext"
+    sext_root = sys_root / "system_ext"
+    for cand in (firm_dir / "system_ext", firm_dir / "system" / "system_ext", sys_root / "system_ext"):
+        if not cand.is_symlink() and cand.is_dir():
+            sext_root = cand
+            break
 
     # Gate 1: floating_feature.xml XML validity + Galaxy AI & SM-P615 hardware keys
     ff_path = sys_root / "etc" / "floating_feature.xml"

@@ -169,13 +169,15 @@ if [ -f "${QUANTUM_DIR}/scripts/QuantumRom.sh" ]; then
 fi
 
 if [ -f "${QUANTUM_DIR}/scripts/debloat.sh" ]; then
-    # Never allow debloat.sh to strip S-Pen, Notes, Intelligence/AI, Handwriting, or DeX packages
+    # Never allow debloat.sh to strip S-Pen, Samsung Notes, Galaxy AI, Vision, or Samsung Account services
     for keep_pkg in \
-        AirCommand AirGlance LiveDrawing SmartCapture \
+        AirCommand AirGlance AirReadingGlass LiveDrawing SmartCapture \
         SamsungNotes Notes40 Handwriting \
         IntelligenceService AiCore AICore SmartCore PersonalDataCore \
-        SmartSuggestions WritingToolkit DrawingAssist Interpreter \
-        HoneyBoard BixbyVision OCR; do
+        SmartSuggestions SamsungSmartSuggestions WritingToolkit DrawingAssist \
+        Interpreter BixbyInterpreter VisionIntelligence3.7 BixbyVisionFramework3.5 \
+        SumeNNService vexfwk_service AuthFramework SPPPushClient \
+        SamsungTTS AndroidSystemIntelligence HoneyBoard BixbyVision OCR; do
         if [ "$KEEP_SPEN_AIRCOMMAND" = "True" ] || [[ "$keep_pkg" != Air* && "$keep_pkg" != LiveDrawing ]]; then
             sed -i "s/\"${keep_pkg}\"//g" "${QUANTUM_DIR}/scripts/debloat.sh" || true
         fi
