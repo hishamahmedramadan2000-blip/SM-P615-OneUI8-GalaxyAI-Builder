@@ -439,23 +439,39 @@ jobs:
             "${OUT_DIR}/galaxy_ai_transplant_report.json"
             "${OUT_DIR}/SM-P615-Odin-Recovery-Kit.tar"
           )
-          DL_URL=""
-          # GitHub Release single asset ceiling is 2.0 GiB (2,147,483,648 bytes)
-          if [ "$OTA_SIZE_BYTES" -lt 2100000000 ]; then
+          PARTS_FILE="${OUT_DIR}/ota_part_urls.txt"
+          : > "$PARTS_FILE"
+
+          # GitHub Release single asset ceiling is 2.0 GiB (2,147,483,648 bytes).
+          # If the OTA ZIP exceeds 1.85 GiB, split cleanly into 1800 MiB chunks that
+          # P615SoftwareUpdate.apk automatically downloads, reassembles & SHA-256 verifies!
+          if [ "$OTA_SIZE_BYTES" -lt 1980000000 ]; then
               ASSETS+=("$OTA_ZIP")
-              DL_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/OneUI8-GalaxyAI-SM-P615-TWRP.zip"
+              echo "https://github.com/${{ github.repository }}/releases/download/${TAG}/OneUI8-GalaxyAI-SM-P615-TWRP.zip" >> "$PARTS_FILE"
+          else
+              rm -f "${OUT_DIR}/OneUI8-GalaxyAI-SM-P615-TWRP.zip.part"*
+              split -b 1800M -d -a 2 "$OTA_ZIP" "${OUT_DIR}/OneUI8-GalaxyAI-SM-P615-TWRP.zip.part"
+              for pf in "${OUT_DIR}"/OneUI8-GalaxyAI-SM-P615-TWRP.zip.part*; do
+                  ASSETS+=("$pf")
+                  echo "https://github.com/${{ github.repository }}/releases/download/${TAG}/$(basename "$pf")" >> "$PARTS_FILE"
+              done
           fi
 
+          gh release delete "$TAG" -y >/dev/null 2>&1 || true
           gh release create "$TAG" \
             --title "One UI (Android ${DETECTED_ANDROID}) + Galaxy AI for SM-P615 (Build #${{ github.run_number }})" \
             --notes "Dedicated Verified Unofficial OTA for SM-P615 (4GB/64GB). Base: ${TARGET_DEVICE} + ${AI_DONOR_MODEL_VAL} Galaxy AI. Security Patch: ${DETECTED_SEC_PATCH}. Open the built-in **Software update** app on your tablet to download & install without wiping data!" \
-            "${ASSETS[@]}" || true
+            "${ASSETS[@]}"
 
           # Update ota.json so the tablet's Software Update app immediately detects this release!
           cd "$BUILDER_DIR"
-          python3 - "$TAG" "$OTA_SIZE_MB" "$OTA_SHA" "$DL_URL" <<'PYEOF'
+          python3 - "$TAG" "$OTA_SIZE_BYTES" "$OTA_SIZE_MB" "$OTA_SHA" "$PARTS_FILE" <<'PYEOF'
           import datetime, json, os, pathlib, sys
-          tag, size_mb, sha, dl_url = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+          tag = sys.argv[1]
+          size_bytes = int(sys.argv[2])
+          size_mb = int(sys.argv[3])
+          sha = sys.argv[4]
+          parts = [l.strip() for l in pathlib.Path(sys.argv[5]).read_text(encoding="utf-8").splitlines() if l.strip()]
           oneui_raw = int(os.environ.get("DETECTED_ONEUI", "80000") or "80000")
           oneui_str = f"{oneui_raw // 10000}.{(oneui_raw % 10000) // 100}"
           data = {
@@ -466,13 +482,15 @@ jobs:
               "versionName": f"One UI {oneui_str} (Android {os.environ.get('DETECTED_ANDROID', '16')}) • Galaxy AI",
               "androidVersion": os.environ.get("DETECTED_ANDROID", "16"),
               "oneUiVersion": oneui_str,
-              "baseDevice": f"{os.environ.get('TARGET_DEVICE', 'SM-P625')} + {os.environ.get('AI_DONOR_MODEL_VAL', 'SM-X716B')} AI",
+              "baseDevice": f"{os.environ.get('TARGET_DEVICE', 'SM-X716B')} + {os.environ.get('AI_DONOR_MODEL_VAL', 'SM-X716B')} AI",
               "securityPatch": os.environ.get("DETECTED_SEC_PATCH", "2026-12"),
               "buildDate": datetime.date.today().isoformat(),
               "sizeMB": size_mb,
+              "totalBytes": size_bytes,
               "sha256": sha,
-              "downloadUrl": dl_url,
-              "changelog": f"- Base: {os.environ.get('TARGET_DEVICE')} ({os.environ.get('DETECTED_BUILD_V')}) + {os.environ.get('AI_DONOR_MODEL_VAL')} Galaxy AI (Note Assist)\n- 75+ Samsung bloatware apps removed for 4GB RAM / 64GB smoothness\n- Verified 13/13 CI gates (Zero errors)"
+              "downloadUrl": parts[0] if parts else "",
+              "downloadParts": parts,
+              "changelog": f"- Base: {os.environ.get('TARGET_DEVICE')} ({os.environ.get('DETECTED_BUILD_V')}) + {os.environ.get('AI_DONOR_MODEL_VAL')} Galaxy AI (Note Assist)\n- 75+ Samsung & trial bloatware apps removed for 4GB RAM / 64GB smoothness\n- Verified 13/13 CI gates (Zero errors)"
           }
           pathlib.Path("ota.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
           PYEOF
@@ -481,4 +499,5 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add ota.json
           git commit -m "Publish SM-P615 OTA channel update (${TAG})" || true
-          git push origin main || true
+          git pull --rebase origin main || true
+          git push origin main

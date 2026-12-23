@@ -24,6 +24,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
@@ -36,6 +37,8 @@ import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -59,7 +62,8 @@ public class MainActivity extends Activity {
     private ProgressBar progressBar;
     private Button btnPrimary;
 
-    private String pendingDownloadUrl = "";
+    private final List<String> pendingDownloadParts = new ArrayList<>();
+    private long pendingTotalBytes = 0L;
     private String pendingSha256 = "";
     private String pendingVersionName = "";
     private File verifiedZipFile = null;
@@ -213,7 +217,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         String otaCode = getSysProp("ro.p615.ota.version_code", "1");
-        String baseDev = getSysProp("ro.p615.ota.base_device", "SM-P625 + Galaxy AI");
+        String baseDev = getSysProp("ro.p615.ota.base_device", "SM-X716B + Galaxy AI");
         return "• Device: Galaxy Tab S6 Lite LTE (SM-P615)\n"
                 + "• One UI version: " + oneUiHuman + "\n"
                 + "• Android version: " + Build.VERSION.RELEASE + "\n"
@@ -226,7 +230,7 @@ public class MainActivity extends Activity {
     private void onPrimaryClicked() {
         if (verifiedZipFile != null && verifiedZipFile.exists()) {
             confirmRebootToRecovery();
-        } else if (!pendingDownloadUrl.isEmpty()) {
+        } else if (!pendingDownloadParts.isEmpty()) {
             startDownload();
         } else {
             checkForUpdate();
@@ -269,16 +273,30 @@ public class MainActivity extends Activity {
                 int remoteCode = obj.optInt("versionCode", 0);
                 String vName = obj.optString("versionName", "One UI Update");
                 String dlUrl = obj.optString("downloadUrl", "");
+                List<String> parts = new ArrayList<>();
+                JSONArray partsArr = obj.optJSONArray("downloadParts");
+                if (partsArr != null) {
+                    for (int i = 0; i < partsArr.length(); i++) {
+                        String u = partsArr.optString(i, "").trim();
+                        if (!u.isEmpty()) parts.add(u);
+                    }
+                }
+                if (parts.isEmpty() && !dlUrl.isEmpty()) {
+                    parts.add(dlUrl);
+                }
                 String sha = obj.optString("sha256", "");
                 String notes = obj.optString("changelog", "");
                 String secPatch = obj.optString("securityPatch", "");
                 int sizeMb = obj.optInt("sizeMB", 0);
+                long totalBytes = obj.optLong("totalBytes", sizeMb > 0 ? sizeMb * 1048576L : 0L);
 
                 mainHandler.post(() -> {
                     progressBar.setVisibility(View.GONE);
                     btnPrimary.setEnabled(true);
-                    if (remoteCode > currentCode && !dlUrl.isEmpty()) {
-                        pendingDownloadUrl = dlUrl;
+                    if (remoteCode > currentCode && !parts.isEmpty()) {
+                        pendingDownloadParts.clear();
+                        pendingDownloadParts.addAll(parts);
+                        pendingTotalBytes = totalBytes;
                         pendingSha256 = sha;
                         pendingVersionName = vName;
                         tvStatusTitle.setText(getString(R.string.status_available));
@@ -305,6 +323,34 @@ public class MainActivity extends Activity {
         });
     }
 
+    private HttpURLConnection openFollowingRedirects(String urlStr) throws Exception {
+        String current = urlStr;
+        for (int hops = 0; hops < 6; hops++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(45000);
+            conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/1.1");
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect location");
+                current = new URL(new URL(current), loc).toString();
+                continue;
+            }
+            if (code != HttpURLConnection.HTTP_OK) {
+                conn.disconnect();
+                throw new Exception("HTTP " + code + " downloading OTA package");
+            }
+            return conn;
+        }
+        throw new Exception("Too many redirects while downloading OTA package");
+    }
+
     private void startDownload() {
         btnPrimary.setEnabled(false);
         progressBar.setIndeterminate(false);
@@ -313,36 +359,54 @@ public class MainActivity extends Activity {
         tvStatusTitle.setText(getString(R.string.status_downloading));
         tvStatusBody.setText(pendingVersionName);
 
+        final List<String> partsToFetch = new ArrayList<>(pendingDownloadParts);
+        final long expectedTotal = pendingTotalBytes;
+
         executor.execute(() -> {
+            File outFile = null;
             try {
                 File dir = new File(
                         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                         "SoftwareUpdate");
                 if (!dir.exists()) dir.mkdirs();
-                File outFile = new File(dir, "SM-P615-OneUI-Update.zip");
+                outFile = new File(dir, "SM-P615-OneUI-Update.zip");
 
-                HttpURLConnection conn = (HttpURLConnection) new URL(pendingDownloadUrl).openConnection();
-                conn.setInstanceFollowRedirects(true);
-                conn.setConnectTimeout(20000);
-                conn.setReadTimeout(30000);
-                long total = conn.getContentLengthLong();
+                long total = expectedTotal;
+                long downloaded = 0;
+                int lastPct = -1;
 
-                try (BufferedInputStream in = new BufferedInputStream(conn.getInputStream());
-                     FileOutputStream out = new FileOutputStream(outFile)) {
-                    byte[] buf = new byte[65536];
-                    long downloaded = 0;
-                    int read;
-                    int lastPct = -1;
-                    while ((read = in.read(buf)) != -1) {
-                        out.write(buf, 0, read);
-                        downloaded += read;
-                        if (total > 0) {
-                            int pct = (int) ((downloaded * 100L) / total);
-                            if (pct != lastPct) {
-                                lastPct = pct;
-                                final int p = pct;
-                                mainHandler.post(() -> progressBar.setProgress(p));
+                try (FileOutputStream out = new FileOutputStream(outFile)) {
+                    for (int idx = 0; idx < partsToFetch.size(); idx++) {
+                        final int partNum = idx + 1;
+                        final int partCount = partsToFetch.size();
+                        if (partCount > 1) {
+                            mainHandler.post(() -> tvStatusBody.setText(
+                                    pendingVersionName + " (Part " + partNum + "/" + partCount + ")"));
+                        }
+                        HttpURLConnection conn = openFollowingRedirects(partsToFetch.get(idx));
+                        try {
+                            long partLen = conn.getContentLengthLong();
+                            if (partCount == 1 && total <= 0 && partLen > 0) {
+                                total = partLen;
                             }
+                            try (BufferedInputStream in = new BufferedInputStream(conn.getInputStream())) {
+                                byte[] buf = new byte[65536];
+                                int read;
+                                while ((read = in.read(buf)) != -1) {
+                                    out.write(buf, 0, read);
+                                    downloaded += read;
+                                    if (total > 0) {
+                                        int pct = (int) Math.min(100L, (downloaded * 100L) / total);
+                                        if (pct != lastPct) {
+                                            lastPct = pct;
+                                            final int p = pct;
+                                            mainHandler.post(() -> progressBar.setProgress(p));
+                                        }
+                                    }
+                                }
+                            }
+                        } finally {
+                            conn.disconnect();
                         }
                     }
                 }
@@ -367,15 +431,17 @@ public class MainActivity extends Activity {
                 }
 
                 verifiedZipFile = outFile;
+                final String savedPath = outFile.getAbsolutePath();
                 mainHandler.post(() -> {
                     progressBar.setVisibility(View.GONE);
                     btnPrimary.setEnabled(true);
                     tvStatusTitle.setText(pendingVersionName);
                     tvStatusBody.setText(getString(R.string.status_ready)
-                            + "\nSaved: " + outFile.getAbsolutePath());
+                            + "\nSaved: " + savedPath);
                     btnPrimary.setText(getString(R.string.btn_install_now));
                 });
             } catch (Exception e) {
+                if (outFile != null && outFile.exists()) outFile.delete();
                 mainHandler.post(() -> {
                     progressBar.setVisibility(View.GONE);
                     btnPrimary.setEnabled(true);

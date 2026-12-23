@@ -28,8 +28,19 @@ import sys
 
 firm = pathlib.Path(sys.argv[1])
 nlmsg_re = re.compile(r'^\((?:allowx|auditallowx|dontauditx|neverallowx)\b.*\(nlmsg\b')
+policycap_re = re.compile(r'^\(policycap\s+"?([A-Za-z0-9_]+)"?\s*\)$')
+# Exact SELinux policy capabilities supported by Linux 4.14 (policy v31) & Ubuntu 22.04 secilc
+LINUX_414_POLICYCAPS = {
+    "network_peer_controls",
+    "open_perms",
+    "extended_socket_class",
+    "always_check_network",
+    "cgroup_seclabel",
+    "nnp_nosuid_transition",
+}
 total_heatmap = 0
 total_nlmsg = 0
+removed_policycaps = []
 
 for cil in sorted(firm.rglob('*.cil')):
     try:
@@ -42,6 +53,11 @@ for cil in sorted(firm.rglob('*.cil')):
         s = line.strip()
         if s.startswith(';;*'):
             new_lines.append(line)
+            continue
+        m_cap = policycap_re.match(s)
+        if m_cap and m_cap.group(1) not in LINUX_414_POLICYCAPS:
+            removed_policycaps.append(m_cap.group(1))
+            changed = True
             continue
         if 'heatmap_default' in s:
             total_heatmap += 1
@@ -56,7 +72,10 @@ for cil in sorted(firm.rglob('*.cil')):
         cil.write_text(''.join(new_lines), encoding='utf-8')
         print(f"Cleaned {cil}")
 
-print(f"Removed {total_heatmap} heatmap_default lines and {total_nlmsg} nlmsg xperm lines.")
+print(
+    f"Removed {total_heatmap} heatmap_default lines, {total_nlmsg} nlmsg xperm lines, "
+    f"and {len(removed_policycaps)} unsupported policycaps ({sorted(set(removed_policycaps))})."
+)
 PYEOF
 
 for rel in \

@@ -65,9 +65,11 @@ SAFE_BLOAT_DIRS=(
     # Factory / diagnostic junk
     "Cameralyzer" "FactoryCameraFB" "WlanTest" "HMT" "AutomationTest_FB"
     "FactoryTestProvider" "FacAtFunction" "serviceModeApp_FB"
-    # Preinstalled third-party stubs (user can install fresh from Play Store if wanted)
+    # Preinstalled third-party stubs & Tab S9 flagship trial bloat (user can install fresh from Play Store)
     "OneDrive_Samsung_v3" "OfficeMobile_SamsungStub" "Microsoft_Office_Stub"
-    "LinkedIn_SamsungStub" "Netflix_stub" "Spotify_stub" "SmartSwitchStub"
+    "LinkedIn_SamsungStub" "Netflix_stub" "Netflix_activationCommon" "Spotify_stub" "Spotify"
+    "SmartSwitchStub" "SamsungKids" "KidsInstaller" "SamsungShop" "SamsungMembers" "GlobalGoals"
+    "PENUP" "GoodNotes" "ClipStudioPaint" "ArcSite" "LumaFusion" "Noteshelf" "Canva"
     "FBAppManager_NS" "FBInstaller_NS" "FBServices"
     "MetaAppInstaller" "MetaAppManager" "MetaServices"
     "Chrome" "Maps" "Gmail2" "Duo" "DuoStub" "BardShell" "AssistantShell"
@@ -77,7 +79,7 @@ SAFE_BLOAT_DIRS=(
 REMOVED_COUNT=0
 for root in "$SYS_ROOT" "$PROD_ROOT" "$SEXT_ROOT"; do
     [ -n "$root" ] && [ -d "$root" ] || continue
-    for tier in app priv-app; do
+    for tier in app priv-app preload; do
         [ -d "${root}/${tier}" ] || continue
         for bloat in "${SAFE_BLOAT_DIRS[@]}"; do
             target="${root}/${tier}/${bloat}"

@@ -371,11 +371,55 @@ def test_full_12_gate_verification_suite(tmp: pathlib.Path, target_firm: pathlib
     print("[PASS] All 12 verification gates (plus negative fault-injection check) verified end-to-end")
 
 
+def test_cil_cleaner_android17_policycaps(tmp: pathlib.Path) -> None:
+    mock_firm = tmp / "mock_a17_firm"
+    mock_out = tmp / "mock_a17_out"
+    cil_dir = mock_firm / "system/system/etc/selinux"
+    cil_dir.mkdir(parents=True)
+    mock_out.mkdir(parents=True)
+    (mock_firm / "system/system/build.prop").write_text(
+        "ro.system.build.version.sdk=37\nro.build.version.oneui=90000\n", encoding="utf-8"
+    )
+    plat_cil = cil_dir / "plat_sepolicy.cil"
+    plat_cil.write_text(
+        "\n".join([
+            "(policycap network_peer_controls)",
+            "(policycap open_perms)",
+            "(policycap nnp_nosuid_transition)",
+            "(policycap netlink_xperm)",
+            '(policycap "userspace_initial_context")',
+            "(allowx init self (nlmsg (0x10)))",
+            "(allow init heatmap_default (file (read)))",
+            "(allow init system_file (file (read)))",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["bash", str(SCRIPTS_DIR / "patch_p615_cil.sh"), str(mock_firm), str(mock_out)],
+        check=True,
+        capture_output=True,
+    )
+    cleaned = plat_cil.read_text(encoding="utf-8")
+    assert_true("(policycap network_peer_controls)" in cleaned, "Valid Linux 4.14 policycap removed!")
+    assert_true("(policycap nnp_nosuid_transition)" in cleaned, "Valid Linux 4.14 policycap removed!")
+    assert_true("netlink_xperm" not in cleaned, "Android 17 netlink_xperm policycap was NOT stripped!")
+    assert_true("userspace_initial_context" not in cleaned, "Unsupported policycap was NOT stripped!")
+    assert_true("nlmsg" not in cleaned, "nlmsg xperm was NOT stripped!")
+    assert_true("heatmap_default" not in cleaned, "heatmap_default was NOT stripped!")
+    assert_true("(allow init system_file (file (read)))" in cleaned, "Valid allow rule lost!")
+
+    # Verify native OTA updater supports multi-part GitHub Releases (>2GiB safe)
+    updater_java = (BUILDER_DIR / "updater-app/src/com/p615/softwareupdate/MainActivity.java").read_text(encoding="utf-8")
+    assert_true("downloadParts" in updater_java and "openFollowingRedirects" in updater_java, "Multi-part OTA missing!")
+    print("[PASS] Android 17 SELinux CIL policycap cleaner & multi-part OTA updater verified")
+
+
 def main() -> int:
     test_shell_syntax_and_lf_endings()
     test_kernel_patch_structure()
     with tempfile.TemporaryDirectory() as td:
         tmp = pathlib.Path(td)
+        test_cil_cleaner_android17_policycaps(tmp)
         merged_ff = test_floating_feature_merger_with_live_p615_xml(tmp)
         target_firm = test_galaxy_ai_transplant_and_privapp_sync(tmp)
         test_smali_patcher_and_dex_verifier(tmp, target_firm)
