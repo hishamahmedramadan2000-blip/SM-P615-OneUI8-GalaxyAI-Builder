@@ -1,0 +1,204 @@
+name: Virtual Machine Boot Simulation & Android Emulator Live Test (SM-P615)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ARTIFACT_ID:
+        description: "Verified ROM Artifact ID to mount & simulate in VM"
+        required: true
+        default: "17699201446"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  vm-boot-simulation:
+    name: VM Kernel Mount, VINTF, eBPF, ELF, QEMU ARM64 & TWRP Audit
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout builder scripts
+        uses: actions/checkout@v7
+
+      - name: Install QEMU ARM64, EROFS, lpunpack, binutils & boot unpack tools
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc || true
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -yq
+          sudo apt-get install -yq --no-install-recommends \
+            lz4 android-sdk-libsparse-utils erofs-utils e2fsprogs \
+            qemu-user-static binutils cpio xz-utils gzip p7zip-full clang llvm lld
+          git clone --depth=1 https://github.com/LonelyFool/lpunpack_and_lpmake.git /tmp/lptools
+          (cd /tmp/lptools && bash make.sh)
+          ls -lh /tmp/lptools/bin/lpunpack
+
+      - name: Download Build Artifact, Mount EROFS/ext4 Partitions & Run 6-Stage VM Boot Simulator
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ inputs.ARTIFACT_ID }}
+        run: |
+          mkdir -p /tmp/vm_work/mnt_sys /tmp/vm_work/mnt_prod /tmp/vm_work/mnt_vnd /tmp/vm_work/mnt_odm /tmp/vm_work/boot_unpack /tmp/vm_work/twrp_unpack
+          python3 - <<'PYEOF'
+          import os, pathlib, urllib.error, urllib.request, zipfile
+
+          tok = os.environ["GH_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          art_id = os.environ["ARTIFACT_ID"]
+          zip_dst = pathlib.Path("/tmp/vm_work/artifact.zip")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect)
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/actions/artifacts/{art_id}/zip",
+              headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "User-Agent": "p615-vm-test"}
+          )
+          try:
+              opener.open(req, timeout=60)
+              raise RuntimeError("Expected 302 redirect")
+          except urllib.error.HTTPError as e:
+              loc = e.headers["Location"]
+
+          os.system(f'curl -fL --retry 3 "{loc}" -o "{zip_dst}"')
+          with zipfile.ZipFile(zip_dst, "r") as zf:
+              for name in zf.namelist():
+                  base = os.path.basename(name)
+                  if base in ("AP_OneUI_GalaxyAI_SM-P615_Odin.tar", "VERIFICATION_REPORT.txt", "SHA256SUMS.txt"):
+                      print("Extracting", base)
+                      with zf.open(name) as s, open(f"/tmp/vm_work/{base}", "wb") as d:
+                          while True:
+                              b = s.read(4 * 1024 * 1024)
+                              if not b: break
+                              d.write(b)
+          zip_dst.unlink(missing_ok=True)
+          PYEOF
+
+          echo "=== [1] Unpacking Odin AP tar & decompressing LZ4 images ==="
+          tar -xf /tmp/vm_work/AP_OneUI_GalaxyAI_SM-P615_Odin.tar -C /tmp/vm_work
+          rm -f /tmp/vm_work/AP_OneUI_GalaxyAI_SM-P615_Odin.tar
+          for f in boot.img.lz4 dtbo.img.lz4 vbmeta.img.lz4 recovery.img.lz4 super.img.lz4; do
+              lz4 -d -f "/tmp/vm_work/${f}" "/tmp/vm_work/${f%.lz4}"
+              rm -f "/tmp/vm_work/${f}"
+          done
+
+          echo "=== [2] Converting sparse super.img -> raw & lpunpack ==="
+          simg2img /tmp/vm_work/super.img /tmp/vm_work/super.raw.img
+          rm -f /tmp/vm_work/super.img
+          mkdir -p /tmp/vm_work/parts
+          /tmp/lptools/bin/lpunpack /tmp/vm_work/super.raw.img /tmp/vm_work/parts
+          rm -f /tmp/vm_work/super.raw.img
+          ls -lh /tmp/vm_work/parts
+
+          echo "=== [3] Mounting ACTUAL flashed partitions in Linux VM kernel ==="
+          sudo modprobe erofs || true
+          sudo mount -o loop,ro -t erofs /tmp/vm_work/parts/system.img /tmp/vm_work/mnt_sys
+          sudo mount -o loop,ro -t erofs /tmp/vm_work/parts/product.img /tmp/vm_work/mnt_prod
+          sudo mount -o loop,ro -t ext4 /tmp/vm_work/parts/vendor.img /tmp/vm_work/mnt_vnd
+          sudo mount -o loop,ro -t ext4 /tmp/vm_work/parts/odm.img /tmp/vm_work/mnt_odm
+          echo "[OK] ALL 4 PARTITIONS MOUNTED LIVE IN LINUX KERNEL!"
+
+          echo "=== [4] Unpacking boot.img & TWRP 3.7.0 recovery.img ==="
+          python3 - <<'PYEOF'
+          import gzip, lzma, pathlib, struct, subprocess
+
+          def unpack_boot(img_path: pathlib.Path, out_dir: pathlib.Path):
+              data = img_path.read_bytes()
+              magic, ksize, kaddr, rsize, raddr, ssize, saddr, taddr, psize, hver, osver = struct.unpack_from("<8sIIIIIIIIII", data, 0)
+              def align(n, p): return ((n + p - 1) // p) * p
+              k_off = psize
+              r_off = k_off + align(ksize, psize)
+              (out_dir / "kernel").write_bytes(data[k_off : k_off + ksize])
+              ram = data[r_off : r_off + rsize]
+              (out_dir / "ramdisk.raw").write_bytes(ram)
+              rdir = out_dir / "ramdisk"
+              rdir.mkdir(parents=True, exist_ok=True)
+              cpio_bytes = None
+              if ram[:2] == b"\x1f\x8b":
+                  cpio_bytes = gzip.decompress(ram)
+              elif ram[:6] == b"\xfd7zXZ\x00" or ram[:1] == b"\x5d":
+                  cpio_bytes = lzma.decompress(ram)
+              if cpio_bytes:
+                  subprocess.run(["cpio", "-idmu", "--quiet"], input=cpio_bytes, cwd=str(rdir), check=False)
+              print(f"Unpacked {img_path.name}: kernel={ksize} B, ramdisk={rsize} B, header_v={hver}")
+
+          unpack_boot(pathlib.Path("/tmp/vm_work/boot.img"), pathlib.Path("/tmp/vm_work/boot_unpack"))
+          unpack_boot(pathlib.Path("/tmp/vm_work/recovery.img"), pathlib.Path("/tmp/vm_work/twrp_unpack"))
+          PYEOF
+
+          # Copy P615SoftwareUpdate.apk out for Stage 7 live Android VM emulator test!
+          cp -f /tmp/vm_work/mnt_sys/system/priv-app/P615SoftwareUpdate/P615SoftwareUpdate.apk /tmp/P615SoftwareUpdate.apk
+
+          echo "=== [5] Running 6-Stage VM Boot & Runtime Simulator ==="
+          set +e
+          sudo python3 scripts/vm_boot_simulator.py \
+            --sys-root /tmp/vm_work/mnt_sys/system \
+            --prod-root /tmp/vm_work/mnt_prod \
+            --vnd-root /tmp/vm_work/mnt_vnd \
+            --boot-dir /tmp/vm_work/boot_unpack \
+            --twrp-dir /tmp/vm_work/twrp_unpack \
+            --work-dir /tmp/vm_work \
+            --report-out /tmp/vm_boot_report.json
+          SIM_RC=$?
+          set -e
+
+          sudo umount /tmp/vm_work/mnt_sys /tmp/vm_work/mnt_prod /tmp/vm_work/mnt_vnd /tmp/vm_work/mnt_odm || true
+          echo "SIM_RC=${SIM_RC}" >> "$GITHUB_ENV"
+
+      - name: Upload VM Boot Simulation Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: SM-P615-VM-Boot-Simulation-Report
+          path: |
+            /tmp/vm_boot_report.json
+            /tmp/P615SoftwareUpdate.apk
+
+      - name: Enforce VM Boot Simulation Result
+        run: |
+          cat /tmp/vm_boot_report.json
+          exit "${SIM_RC:-0}"
+
+  android-emulator-live-test:
+    name: Live Android KVM Virtual Machine Test (Software Update App)
+    needs: vm-boot-simulation
+    if: always()
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download extracted P615SoftwareUpdate.apk from Build #6
+        uses: actions/download-artifact@v7
+        with:
+          name: SM-P615-VM-Boot-Simulation-Report
+          path: /tmp/vm_art
+
+      - name: Boot Real Android KVM Virtual Machine & Test Software Update App Live
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_tablet
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            set -e
+            echo "=== [VM] Installing Build #6 P615SoftwareUpdate.apk (com.wssyncmldm) on Live Android VM ==="
+            adb install -r -g /tmp/vm_art/P615SoftwareUpdate.apk
+            adb logcat -c
+
+            echo "=== [VM] Testing Samsung Settings entry point: com.wssyncmldm.UserInitEntryActivity ==="
+            adb shell am start -n com.wssyncmldm/com.wssyncmldm.UserInitEntryActivity
+            sleep 8
+            adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -oE 'text="[^"]+"' | head -n 25 || true
+
+            echo "=== [VM] Testing LastUpdateActivity & ContentProvider ==="
+            adb shell content query --uri content://com.wssyncmldm.ContentProvider/updatehistory
+            adb shell am start -n com.wssyncmldm/com.wssyncmldm.LastUpdateActivity
+            sleep 4
+
+            echo "=== [VM] Checking logcat for ANY crash / Fatal Exception in com.wssyncmldm ==="
+            adb logcat -d | grep -iE "AndroidRuntime|FATAL|com\.wssyncmldm|SoftwareUpdate" | tail -n 80 || true
+            if adb logcat -d | grep -q "FATAL EXCEPTION"; then
+                echo "[FAIL] Crash detected inside Live Android VM!"
+                exit 1
+            fi
+            echo "[PASS] P615SoftwareUpdate.apk booted & ran cleanly inside Live Android Tablet VM with ZERO crashes!"
