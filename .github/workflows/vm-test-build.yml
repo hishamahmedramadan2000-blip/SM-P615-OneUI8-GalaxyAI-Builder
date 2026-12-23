@@ -169,10 +169,10 @@ jobs:
           exit "${SIM_RC:-0}"
 
   android-emulator-live-test:
-    name: Live Android KVM Virtual Machine Test (Software Update App)
+    name: Live ARM64 Android Virtual Machine Test (Software Update App)
     needs: vm-boot-simulation
     if: always()
-    runs-on: ubuntu-22.04
+    runs-on: macos-14
     steps:
       - name: Download extracted P615SoftwareUpdate.apk from VM Simulation
         uses: actions/download-artifact@v7
@@ -180,11 +180,11 @@ jobs:
           name: SM-P615-VM-Boot-Simulation-Report
           path: /tmp/vm_art
 
-      - name: Boot Real Android KVM Virtual Machine & Test Software Update App Live
+      - name: Boot Real ARM64 Android Virtual Machine & Test Software Update App Live
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
-          arch: x86_64
+          arch: arm64-v8a
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: |
