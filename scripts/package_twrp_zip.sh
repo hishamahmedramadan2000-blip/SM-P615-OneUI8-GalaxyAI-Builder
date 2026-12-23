@@ -318,8 +318,8 @@ popd >/dev/null
 rm -rf "$ODIN_STAGE"
 echo "[OK] Created 1-Click Odin AP tar: $ODIN_AP_TAR ($(stat -c%s "$ODIN_AP_TAR") bytes)"
 
-echo "=== Compressing super.img with xz (-6 for <=2GB GitHub Release OTA) & verifying stream ==="
-xz -T0 -6 "${STAGE_DIR}/super.img"
+echo "=== Compressing super.img with fast xz (-1, multi-part OTA ready) & verifying stream ==="
+xz -T0 -1 "${STAGE_DIR}/super.img"
 xz -t "${STAGE_DIR}/super.img.xz"
 
 cp -a "${BUILDER_DIR}/template/META-INF" "${STAGE_DIR}/"

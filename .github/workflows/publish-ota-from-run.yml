@@ -1,0 +1,131 @@
+name: Publish Verified OTA Release from Build Artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      ARTIFACT_ID:
+        description: "Verified ROM Artifact ID from Actions build"
+        required: true
+        default: "17682091342"
+      TAG:
+        description: "Release tag name"
+        required: true
+        default: "p615-oneui-r4"
+      VERSION_CODE:
+        description: "OTA versionCode matching build run_number"
+        required: true
+        default: "4"
+      ANDROID_VERSION:
+        description: "Android version"
+        required: true
+        default: "17"
+      ONEUI_RAW:
+        description: "One UI raw integer (e.g. 90000 for 9.0)"
+        required: true
+        default: "90000"
+      SECURITY_PATCH:
+        description: "Security patch level"
+        required: true
+        default: "2026-12-05"
+      BUILD_ID:
+        description: "Base firmware build ID"
+        required: true
+        default: "X716BXXS6FZL2"
+      TARGET_DEVICE:
+        description: "Base device model"
+        required: true
+        default: "SM-X716B"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-ota:
+    name: Publish SM-P615 OTA Release & Update ota.json
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Free space for 9 GB artifact extraction
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
+          df -h
+
+      - name: Download verified artifact & publish GitHub Release + ota.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ inputs.ARTIFACT_ID }}
+        run: |
+          mkdir -p /tmp/ota_stage
+          python3 - <<'PYEOF'
+          import os, urllib.request, urllib.error, zipfile, pathlib
+
+          tok = os.environ["GH_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          art_id = os.environ["ARTIFACT_ID"]
+          zip_dst = pathlib.Path("/tmp/ota_stage/artifact.zip")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect)
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/actions/artifacts/{art_id}/zip",
+              headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "User-Agent": "p615-ota"}
+          )
+          try:
+              opener.open(req, timeout=60)
+              raise RuntimeError("Expected 302 redirect for artifact download")
+          except urllib.error.HTTPError as e:
+              if e.code not in (301, 302, 303, 307, 308):
+                  raise
+              loc = e.headers["Location"]
+
+          print("Streaming verified artifact from GitHub storage...")
+          os.system(f'curl -fL --retry 3 "{loc}" -o "{zip_dst}"')
+          assert zip_dst.is_file() and zip_dst.stat().st_size > 1_000_000_000
+
+          wanted = {
+              "VERIFICATION_REPORT.txt",
+              "SHA256SUMS.txt",
+              "galaxy_ai_transplant_report.json",
+              "SM-P615-Odin-Recovery-Kit.tar",
+              "OneUI8-GalaxyAI-SM-P615-TWRP.zip",
+          }
+          with zipfile.ZipFile(zip_dst, "r") as zf:
+              for name in zf.namelist():
+                  base = os.path.basename(name)
+                  if base in wanted:
+                      print("Extracting", base)
+                      with zf.open(name) as src, open(f"/tmp/ota_stage/{base}", "wb") as dst:
+                          while True:
+                              buf = src.read(4 * 1024 * 1024)
+                              if not buf:
+                                  break
+                              dst.write(buf)
+          zip_dst.unlink(missing_ok=True)
+          print("[OK] Extracted OTA release files and cleaned temporary archive.")
+          PYEOF
+
+          python3 scripts/publish_ota_release.py \
+            --repo "${{ github.repository }}" \
+            --tag "${{ inputs.TAG }}" \
+            --out-dir /tmp/ota_stage \
+            --ota-json ota.json \
+            --version-code "${{ inputs.VERSION_CODE }}" \
+            --android-version "${{ inputs.ANDROID_VERSION }}" \
+            --oneui-raw "${{ inputs.ONEUI_RAW }}" \
+            --security-patch "${{ inputs.SECURITY_PATCH }}" \
+            --build-id "${{ inputs.BUILD_ID }}" \
+            --target-device "${{ inputs.TARGET_DEVICE }}" \
+            --ai-donor "${{ inputs.TARGET_DEVICE }}"
+
+          git config user.name "SM-P615 OTA Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add ota.json
+          git commit -m "Publish SM-P615 OTA channel update (${{ inputs.TAG }})" || true
+          git pull --rebase origin main || true
+          git push origin main
