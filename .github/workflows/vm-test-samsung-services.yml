@@ -26,7 +26,7 @@ jobs:
             lz4 android-sdk-libsparse-utils erofs-utils e2fsprogs aapt \
             binutils unzip p7zip-full clang llvm lld
           git clone --depth=1 https://github.com/LonelyFool/lpunpack_and_lpmake.git /tmp/lptools
-          sed -i '1i #include <algorithm>' /tmp/lptools/liblp/utility.cpp
+          find /tmp/lptools -name utility.cpp -exec sed -i '1i #include <algorithm>' {} +
           (cd /tmp/lptools && bash make.sh)
 
       - name: Mount Build #9 & Audit All 15 Samsung Services, KnoxPatch, SecSettings & PrivApp Permissions

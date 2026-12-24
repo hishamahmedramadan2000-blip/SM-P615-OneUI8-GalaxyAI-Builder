@@ -252,7 +252,7 @@ else
     LP_SRC="${QUANTUM_DIR}/lp_tools_src"
     rm -rf "$LP_SRC"
     git clone --depth=1 https://github.com/LonelyFool/lpunpack_and_lpmake.git "$LP_SRC"
-    sed -i '1i #include <algorithm>' "${LP_SRC}/liblp/utility.cpp" || true
+    find "$LP_SRC" -name utility.cpp -exec sed -i '1i #include <algorithm>' {} + || true
     (cd "$LP_SRC" && bash make.sh)
     BUILT_LPMAKE="${LP_SRC}/bin/lpmake"
     [ -x "$BUILT_LPMAKE" ] || BUILT_LPMAKE="${LP_SRC}/lpmake"
