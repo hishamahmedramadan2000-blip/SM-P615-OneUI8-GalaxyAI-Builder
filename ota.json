@@ -2,7 +2,7 @@
   "device": "SM-P615",
   "codename": "gta4xl",
   "channel": "unofficial-dedicated",
-  "versionCode": 9,
+  "versionCode": 10,
   "versionName": "One UI 9.0 (Android 17) \u2022 Galaxy AI",
   "androidVersion": "17",
   "oneUiVersion": "9.0",
@@ -10,14 +10,14 @@
   "baseDevice": "SM-P625 + SM-X716B AI",
   "securityPatch": "2026-11-05",
   "buildDate": "2026-12-24",
-  "sizeMB": 3637,
-  "totalBytes": 3813735386,
-  "sha256": "649e5851c971a1b963d2cc678f110ac2e0f3abba1f5ee8c37098d12c23ffcd2f",
-  "downloadUrl": "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/SM-P615-OneUI9.0-A17-b9/OneUI-GalaxyAI-SM-P615-OTA.zip.part00",
+  "sizeMB": 3608,
+  "totalBytes": 3783832263,
+  "sha256": "08f0eb053a05263910e16d9a6f660aa53952db55e1fdb0c7721063ba5147c77d",
+  "downloadUrl": "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/SM-P615-OneUI9.0-A17-b10/OneUI-GalaxyAI-SM-P615-OTA.zip.part00",
   "downloadParts": [
-    "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/SM-P615-OneUI9.0-A17-b9/OneUI-GalaxyAI-SM-P615-OTA.zip.part00",
-    "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/SM-P615-OneUI9.0-A17-b9/OneUI-GalaxyAI-SM-P615-OTA.zip.part01",
-    "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/SM-P615-OneUI9.0-A17-b9/OneUI-GalaxyAI-SM-P615-OTA.zip.part02"
+    "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/SM-P615-OneUI9.0-A17-b10/OneUI-GalaxyAI-SM-P615-OTA.zip.part00",
+    "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/SM-P615-OneUI9.0-A17-b10/OneUI-GalaxyAI-SM-P615-OTA.zip.part01",
+    "https://github.com/hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder/releases/download/SM-P615-OneUI9.0-A17-b10/OneUI-GalaxyAI-SM-P615-OTA.zip.part02"
   ],
   "changelog": "- Base: SM-P625 (P625XXUDDZK5) + SM-X716B Galaxy AI (Note Assist)\n- One UI 9.0 (Android 17) \u2022 Security Patch 2026-11-05\n- 75+ Samsung & trial bloatware apps removed for 4GB RAM / 64GB smoothness\n- Software update integrated in Settings (com.wssyncmldm) + Android 17 MediaStore OTA\n- Verified 14/14 CI gates (Zero errors)"
 }
