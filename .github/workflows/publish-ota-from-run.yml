@@ -34,6 +34,10 @@ on:
       TARGET_DEVICE:
         description: "Base device model"
         required: true
+        default: "SM-P625"
+      AI_DONOR:
+        description: "Galaxy AI donor device model"
+        required: true
         default: "SM-X716B"
 
 permissions:
@@ -93,6 +97,7 @@ jobs:
               "SHA256SUMS.txt",
               "galaxy_ai_transplant_report.json",
               "SM-P615-Odin-Recovery-Kit.tar",
+              "OneUI-GalaxyAI-SM-P615-OTA.zip",
               "OneUI8-GalaxyAI-SM-P615-TWRP.zip",
           }
           with zipfile.ZipFile(zip_dst, "r") as zf:
@@ -121,7 +126,7 @@ jobs:
             --security-patch "${{ inputs.SECURITY_PATCH }}" \
             --build-id "${{ inputs.BUILD_ID }}" \
             --target-device "${{ inputs.TARGET_DEVICE }}" \
-            --ai-donor "${{ inputs.TARGET_DEVICE }}"
+            --ai-donor "${{ inputs.AI_DONOR }}"
 
           git config user.name "SM-P615 OTA Bot"
           git config user.email "actions@users.noreply.github.com"
