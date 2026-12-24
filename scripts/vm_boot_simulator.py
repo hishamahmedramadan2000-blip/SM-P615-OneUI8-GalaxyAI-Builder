@@ -687,6 +687,8 @@ def audit_ai_notes_and_twrp(sys_root: pathlib.Path, prod_root: pathlib.Path, twr
     )
     found_apps: list[str] = []
     incompatible_sdk_apks: list[dict] = []
+    seen_pkgs: dict[str, str] = {}
+    duplicate_pkg_collisions: list[dict] = []
     scan_roots = [("system", sys_root), ("product", prod_root)] + [("system_ext", sr) for sr in resolve_sext_roots(sys_root, sext_root)]
     for root_name, root in scan_roots:
         if not root.is_dir():
@@ -712,9 +714,19 @@ def audit_ai_notes_and_twrp(sys_root: pathlib.Path, prod_root: pathlib.Path, twr
                             pkg_name = mp.group(1)
                         if ms:
                             min_sdk = int(ms.group(1))
+                        rel_p = f"{root_name}/{tier}/{app_dir.name}/{apks[0].name}"
+                        if pkg_name:
+                            if pkg_name in seen_pkgs:
+                                duplicate_pkg_collisions.append({
+                                    "package": pkg_name,
+                                    "first": seen_pkgs[pkg_name],
+                                    "second": rel_p,
+                                })
+                            else:
+                                seen_pkgs[pkg_name] = rel_p
                         if system_sdk is not None and min_sdk is not None and min_sdk > system_sdk:
                             incompatible_sdk_apks.append({
-                                "path": f"{root_name}/{tier}/{app_dir.name}/{apks[0].name}",
+                                "path": rel_p,
                                 "package": pkg_name,
                                 "min_sdk": min_sdk,
                                 "system_sdk": system_sdk,
@@ -726,9 +738,14 @@ def audit_ai_notes_and_twrp(sys_root: pathlib.Path, prod_root: pathlib.Path, twr
 
     res["details"]["ai_and_notes_apps_found"] = found_apps
     res["details"]["incompatible_sdk_apks"] = incompatible_sdk_apks
+    res["details"]["duplicate_package_collisions"] = duplicate_pkg_collisions
     if incompatible_sdk_apks:
         res["blockers"].append(
             f"CRITICAL APK SDK MISMATCH: {len(incompatible_sdk_apks)} APKs require minSdk > system SDK {system_sdk} and would fail to parse on boot: {incompatible_sdk_apks[:5]}"
+        )
+    if duplicate_pkg_collisions:
+        res["blockers"].append(
+            f"CRITICAL DUPLICATE PACKAGE COLLISION: {duplicate_pkg_collisions}"
         )
     has_notes = any("notes" in a.lower() for a in found_apps)
     has_ota = any("p615softwareupdate" in a.lower() for a in found_apps)

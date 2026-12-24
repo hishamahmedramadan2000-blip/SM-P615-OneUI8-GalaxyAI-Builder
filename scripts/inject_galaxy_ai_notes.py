@@ -348,8 +348,27 @@ def transplant_galaxy_ai(
 
     transplanted: list[dict] = []
     skipped_sdk: list[dict] = []
+    removed_duplicates: list[dict] = []
     transplanted_pkgs: set[str] = set()
     target_sdk = read_target_sdk(target_dir)
+
+    # Pre-index existing target package -> folder paths so we never leave two folders with the same packageName
+    # (e.g., SM-P625 PhotoEditor_Mid shadowing Flagship SM-X716B PhotoEditor_AIFull for com.sec.android.mimage.photoretouching!)
+    target_pkg_folders: dict[str, list[pathlib.Path]] = {}
+    for _tp, t_r in target_roots.items():
+        for tier in ("priv-app", "app"):
+            tdir = t_r / tier
+            if not tdir.is_dir():
+                continue
+            for tf in sorted(tdir.iterdir()):
+                if not tf.is_dir():
+                    continue
+                tapks = sorted(tf.glob("*.apk"))
+                if not tapks:
+                    continue
+                tpkg, _ = inspect_apk_badging(tapks[0], aapt2_bin)
+                if tpkg:
+                    target_pkg_folders.setdefault(tpkg, []).append(tf)
 
     for part_name, d_root in donor_roots.items():
         t_root = target_roots.get(part_name, target_roots["system"])
@@ -391,6 +410,15 @@ def transplant_galaxy_ai(
                     continue
 
                 dst_folder = t_root / app_tier / app_folder.name
+                # Remove any conflicting folder in target with the same Android package name (e.g., PhotoEditor_Mid vs PhotoEditor_AIFull)
+                if pkg_name and pkg_name in target_pkg_folders:
+                    for old_folder in list(target_pkg_folders[pkg_name]):
+                        if old_folder.resolve() != dst_folder.resolve() and old_folder.exists():
+                            shutil.rmtree(old_folder)
+                            removed_duplicates.append(
+                                {"package": pkg_name, "removed_folder": old_folder.name, "replaced_by": app_folder.name}
+                            )
+                            print(f"[DEDUP] Removed shadowed duplicate {old_folder.name} ({pkg_name}) -> replaced by {app_folder.name}")
                 skipped = copy_clean_app_dir(app_folder, dst_folder)
                 if pkg_name:
                     transplanted_pkgs.add(pkg_name)
@@ -442,6 +470,7 @@ def transplant_galaxy_ai(
         "target_sdk": target_sdk,
         "transplanted_count": len(transplanted),
         "transplanted": transplanted,
+        "removed_shadowed_duplicates": removed_duplicates,
         "skipped_incompatible_sdk": skipped_sdk,
         "packages": sorted(transplanted_pkgs),
     }

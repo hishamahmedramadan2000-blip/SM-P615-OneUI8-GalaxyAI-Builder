@@ -152,13 +152,24 @@ def test_galaxy_ai_transplant_and_privapp_sync(tmp: pathlib.Path) -> pathlib.Pat
         min_sdk=37,
     )
 
-    # Target SM-P625 Android 16 (SDK 36) tree
+    # Target SM-P625 Android 16 (SDK 36) tree with a mid-tier duplicate AirCommand_Lite sharing same packageName
     (target / "system/system/etc/permissions").mkdir(parents=True)
     (target / "system/system/build.prop").write_text("ro.system.build.version.sdk=36\n", encoding="utf-8")
     (target / "product/etc").mkdir(parents=True)
+    make_mock_apk(
+        target / "system/system/priv-app/AirCommand_Lite/AirCommand_Lite.apk",
+        "com.samsung.android.service.aircommand",
+        [],
+        min_sdk=34,
+    )
 
     t_res = ai_inject.transplant_galaxy_ai(donor, target, aapt2_bin=None)
     assert_true(t_res["transplanted_count"] == 3, f"Expected 3 transplanted apps, got {t_res}")
+    assert_true(
+        not (target / "system/system/priv-app/AirCommand_Lite").exists()
+        and len(t_res["removed_shadowed_duplicates"]) == 1,
+        f"Shadowed duplicate folder AirCommand_Lite was NOT deduplicated: {t_res}",
+    )
     assert_true(
         not (target / "system/system/priv-app/IntentResolver").exists(),
         "Core Android IntentResolver must NEVER be overwritten!",

@@ -92,6 +92,13 @@ for root in "$SYS_ROOT" "$PROD_ROOT" "$SEXT_ROOT"; do
 done
 echo "[OK] Surgically removed ${REMOVED_COUNT} Samsung/third-party bloatware folders."
 
+# Prevent mid-range PhotoEditor_Mid/Lite from shadowing flagship Galaxy AI PhotoEditor_AIFull (same packageName!)
+if [ -d "${SYS_ROOT}/priv-app/PhotoEditor_AIFull" ]; then
+    rm -rf "${SYS_ROOT}/priv-app/PhotoEditor_Mid" "${SYS_ROOT}/priv-app/PhotoEditor_Lite" \
+           "${SYS_ROOT}/app/PhotoEditor_Mid" "${SYS_ROOT}/app/PhotoEditor_Lite" 2>/dev/null || true
+    echo "[OK] Removed shadowed PhotoEditor_Mid/Lite so Flagship Galaxy AI PhotoEditor_AIFull loads cleanly."
+fi
+
 # Also scrub incompatible Snapdragon/Exynos2200 hardware-NPU-only HAL libs across the whole tree
 # (crucial when using SM-X716B Tab S9 5G directly as primary base on Exynos 9611!)
 for root in "$SYS_ROOT" "$PROD_ROOT" "$SEXT_ROOT"; do
