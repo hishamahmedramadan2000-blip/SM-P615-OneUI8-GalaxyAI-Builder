@@ -15,7 +15,7 @@ permissions:
 jobs:
   vm-boot-simulation:
     name: VM Kernel Mount, VINTF, eBPF, ELF, QEMU ARM64 & TWRP Audit
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout builder scripts
         uses: actions/checkout@v7

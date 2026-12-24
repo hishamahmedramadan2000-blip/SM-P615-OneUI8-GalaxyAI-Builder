@@ -474,8 +474,10 @@ def test_cil_cleaner_android17_policycaps(tmp: pathlib.Path) -> None:
         "downloadParts" in updater_java
         and "MediaStore.Downloads" in updater_java
         and "openrecoveryscript" in updater_java
-        and "/data/media/0/Download/SoftwareUpdate/" in updater_java,
-        "Zero-PC Auto-OTA (OpenRecoveryScript / MediaStore / multi-part) missing!",
+        and "/data/media/" in updater_java
+        and "/Download/SoftwareUpdate/" in updater_java
+        and "POST_NOTIFICATIONS" in updater_java,
+        "Zero-PC Auto-OTA (OpenRecoveryScript / MediaStore / dynamic userId / POST_NOTIFICATIONS) missing!",
     )
     pkg_sh = (BUILDER_DIR / "scripts/package_twrp_zip.sh").read_text(encoding="utf-8")
     assert_true("twrp_3.7.0-12-0-gta4xl.img" in pkg_sh, "Bundled TWRP 3.7.0 gta4xl recovery missing!")

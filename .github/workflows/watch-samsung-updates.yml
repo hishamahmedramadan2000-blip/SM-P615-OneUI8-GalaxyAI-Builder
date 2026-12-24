@@ -2,43 +2,50 @@ name: Auto-Watch Samsung Flagship Updates (Build ONLY When New Firmware Drops)
 
 on:
   # Lightweight 15-second check every 2 days: does NOTHING unless Samsung actually releases a NEW firmware!
+  # Includes automatic 45-day keepalive heartbeat so GitHub NEVER auto-disables this cron after 60 days of inactivity.
   schedule:
     - cron: '0 4 */2 * *'
   workflow_dispatch:
 
 permissions:
   actions: write
-  contents: read
+  contents: write
+  issues: write
 
 jobs:
   check-samsung-release:
-    name: Check Samsung FUS for New Exynos SM-P625 Firmware
-    runs-on: ubuntu-22.04
+    name: Check Samsung FUS for New Exynos SM-P625 Firmware & Keepalive
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
-      - name: Check if Samsung published a newer firmware than ota.json
+      - name: Check Samsung FOTA for new SM-P625 (EUX) firmware & enforce safety guards
+        id: check_fota
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - <<'PYEOF'
-          import json, os, pathlib, re, urllib.request, xml.etree.ElementTree as ET
+          import datetime, json, os, pathlib, re, subprocess, urllib.request, xml.etree.ElementTree as ET
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tok = os.environ["GH_TOKEN"]
+          run_url = f"https://github.com/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
 
           # Read currently built Samsung PDA buildId from ota.json
           ota = json.loads(pathlib.Path("ota.json").read_text(encoding="utf-8"))
           current_pda = (ota.get("buildId") or "").strip()
           if not current_pda:
-              m = re.search(r"X716B[A-Z0-9]{6,}", ota.get("changelog", ""))
+              m = re.search(r"P625[A-Z0-9]{6,}", ota.get("changelog", ""))
               current_pda = m.group(0) if m else ""
           print(f"Current published SM-P615 base PDA: {current_pda or '(none)'}")
 
-          # Query Samsung official FOTA version.xml for Exynos SM-P625 / EUX (Samsung's main One UI 9.0 / Android 17 Exynos channel!)
-          # NOTE: Exynos SM-P625 Android 17 retains hwservicemanager + 116 HIDL libs + VNDK APEX (verified 7/7 in VM Run #5).
-          # Never auto-build Qualcomm Snapdragon bases (e.g. SM-X716B) as primary OS.
+          # Query Samsung official FOTA version.xml for Exynos SM-P625 / EUX (One UI 9.0 / Android 17 Exynos channel)
           url = "https://fota-cloud-dn.ospserver.net/firmware/EUX/SM-P625/version.xml"
           req = urllib.request.Request(url, headers={"User-Agent": "Kies2.0_FUS"})
-          xml_txt = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", errors="replace")
+          xml_txt = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="replace")
           root = ET.fromstring(xml_txt)
           latest_el = root.find(".//firmware/version/latest")
           latest_full = (latest_el.text or "").strip() if latest_el is not None else ""
@@ -47,11 +54,33 @@ jobs:
           print(f"Samsung official latest SM-P625 (EUX): {latest_full} (OS={latest_os}) -> PDA={latest_pda}")
 
           if not latest_pda:
-              print("Could not parse latest PDA from Samsung FOTA XML; skipping.")
-              raise SystemExit(0)
+              raise RuntimeError(f"Could not parse latest PDA from Samsung FOTA XML ({url})")
+
+          # Auto-close any previously opened watcher error alert since FOTA check succeeded
+          subprocess.run([
+              "python3", "scripts/notify_github_issue.py",
+              "--repo", repo,
+              "--marker", "p615-alert-watcher-error",
+              "--action", "resolve",
+              "--body", f"Samsung FOTA watcher recovered cleanly on {datetime.datetime.utcnow().isoformat()}Z (`{latest_pda}`, `OS={latest_os}`).",
+          ], check=False)
 
           if latest_os.isdigit() and int(latest_os) > 17:
-              print(f"[SAFETY GUARD] Samsung pushed OS={latest_os} ({latest_pda}). Pausing auto-publish until 7-stage VM verification confirms hwservicemanager + HIDL + VNDK v33 parity!")
+              msg = (
+                  f"### Safety Pause: Samsung released Android {latest_os} (`{latest_pda}`) on `SM-P625 (EUX)`\n\n"
+                  f"- Your SM-P615 remains **100% safe and untouched** on your verified One UI 9.0 / Android 17 channel (`{current_pda}`).\n"
+                  f"- Auto-publish is paused until a 7-stage VM verification confirms `hwservicemanager` + `HIDL` + `VNDK v33` + `Linux 4.14 SELinux` compatibility for Android {latest_os}.\n"
+                  f"- Run log: {run_url}\n"
+              )
+              print(f"[SAFETY GUARD] {msg}")
+              subprocess.run([
+                  "python3", "scripts/notify_github_issue.py",
+                  "--repo", repo,
+                  "--marker", f"p615-alert-os{latest_os}-guard",
+                  "--action", "alert",
+                  "--title", f"[SM-P615 Safety Pause] Samsung pushed Android {latest_os} ({latest_pda}) — VM check needed",
+                  "--body", msg,
+              ], check=False)
               raise SystemExit(0)
 
           if latest_pda == current_pda:
@@ -59,8 +88,6 @@ jobs:
               raise SystemExit(0)
 
           print(f"[NEW UPDATE DETECTED!] Samsung pushed {latest_pda} (replacing {current_pda}) — triggering verified SM-P615 build!")
-          repo = os.environ["GITHUB_REPOSITORY"]
-          tok = os.environ["GH_TOKEN"]
           dispatch_url = f"https://api.github.com/repos/{repo}/actions/workflows/build-p615-oneui8-galaxyai.yml/dispatches"
           body = json.dumps({
               "ref": "main",
@@ -80,8 +107,42 @@ jobs:
               "Authorization": f"Bearer {tok}",
               "Accept": "application/vnd.github+json",
               "Content-Type": "application/json",
-              "User-Agent": "SM-P615-UpdateWatcher/1.0",
+              "User-Agent": "SM-P615-UpdateWatcher/2.0",
           })
           with urllib.request.urlopen(dreq, timeout=20) as resp:
               print(f"[OK] Dispatched verified SM-P615 build (HTTP {resp.status})!")
           PYEOF
+
+      - name: 45-Day Keepalive Heartbeat (Prevents GitHub's 60-Day Cron Auto-Disable)
+        if: success()
+        run: |
+          LAST_COMMIT_TS="$(git log -1 --format=%ct)"
+          NOW_TS="$(date +%s)"
+          AGE_DAYS="$(( (NOW_TS - LAST_COMMIT_TS) / 86400 ))"
+          echo "Last commit age: ${AGE_DAYS} day(s) (keepalive threshold: 45 days)"
+          if [ "$AGE_DAYS" -ge 45 ]; then
+            mkdir -p .github
+            printf '{"last_keepalive_utc":"%s","status":"active","reason":"Prevent GitHub 60-day schedule auto-disable"}\n' \
+              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > .github/watcher_heartbeat.json
+            git config user.name "SM-P615 OTA Bot"
+            git config user.email "actions@users.noreply.github.com"
+            git add .github/watcher_heartbeat.json
+            git commit -m "chore: 45-day watcher keepalive heartbeat"
+            git pull --rebase origin main || true
+            git push origin main
+            echo "[OK] Pushed 45-day keepalive heartbeat — GitHub 60-day schedule timer reset!"
+          else
+            echo "[OK] Repo active (< 45 days); no keepalive commit needed."
+          fi
+
+      - name: Auto-Notify Owner via GitHub Issue if Samsung FOTA Watcher Fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/notify_github_issue.py \
+            --repo "${{ github.repository }}" \
+            --marker "p615-alert-watcher-error" \
+            --action alert \
+            --title "[SM-P615 Watcher Alert] Samsung FOTA check failed on $(date -u +%Y-%m-%d)" \
+            --body "The automatic Samsung FOTA check failed (your tablet stays safe on its current ROM). Inspect run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"

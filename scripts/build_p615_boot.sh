@@ -60,20 +60,39 @@ if [ ! -f "${KERNEL_WORK}/mkdtboimg.py" ]; then
 fi
 
 echo "=== [3/5] Compiling exynos9611-gta4xl_defconfig (LTE SS310AP modem + S-Pen + sdfat) ==="
+# Prefer proven Clang 14 toolchain for Linux 4.14 kernel on Ubuntu 24.04+ (avoids Clang 18+ -Werror regressions)
+CLANG_BIN="clang"
+LLD_BIN="ld.lld"
+AR_BIN="llvm-ar"
+NM_BIN="llvm-nm"
+OBJCOPY_BIN="llvm-objcopy"
+OBJDUMP_BIN="llvm-objdump"
+STRIP_BIN="llvm-strip"
+if command -v clang-14 >/dev/null 2>&1 && command -v ld.lld-14 >/dev/null 2>&1; then
+    CLANG_BIN="clang-14"
+    LLD_BIN="ld.lld-14"
+    command -v llvm-ar-14 >/dev/null 2>&1 && AR_BIN="llvm-ar-14"
+    command -v llvm-nm-14 >/dev/null 2>&1 && NM_BIN="llvm-nm-14"
+    command -v llvm-objcopy-14 >/dev/null 2>&1 && OBJCOPY_BIN="llvm-objcopy-14"
+    command -v llvm-objdump-14 >/dev/null 2>&1 && OBJDUMP_BIN="llvm-objdump-14"
+    command -v llvm-strip-14 >/dev/null 2>&1 && STRIP_BIN="llvm-strip-14"
+fi
+echo "Kernel compiler: $(${CLANG_BIN} --version | head -n1)"
+
 MAKE_ARGS=(
     ARCH=arm64
     SUBARCH=arm64
     O="${KERNEL_WORK}/out"
-    CC=clang
+    CC="${CLANG_BIN}"
     CLANG_TRIPLE=aarch64-linux-gnu-
     CROSS_COMPILE=aarch64-linux-gnu-
     CROSS_COMPILE_ARM32=arm-linux-gnueabi-
-    LD=ld.lld
-    AR=llvm-ar
-    NM=llvm-nm
-    OBJCOPY=llvm-objcopy
-    OBJDUMP=llvm-objdump
-    STRIP=llvm-strip
+    LD="${LLD_BIN}"
+    AR="${AR_BIN}"
+    NM="${NM_BIN}"
+    OBJCOPY="${OBJCOPY_BIN}"
+    OBJDUMP="${OBJDUMP_BIN}"
+    STRIP="${STRIP_BIN}"
 )
 
 make "${MAKE_ARGS[@]}" exynos9611-gta4xl_defconfig

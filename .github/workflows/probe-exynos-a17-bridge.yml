@@ -9,7 +9,7 @@ permissions:
 jobs:
   probe-exynos-a17:
     name: Binary Forensic Audit of Exynos SM-P625 A17 (HIDL, VNDK 33, Linux 4.14 BPF, SELinux)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout builder
         uses: actions/checkout@v7

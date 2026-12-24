@@ -262,21 +262,27 @@ stat -c%s "${STAGE_DIR}/super.img" > "${OUT_DIR}/verified_super_raw_size.txt"
 
 echo "=== Fetching Verified TWRP 3.7.0 for gta4xl (SM-P615) — Enables 1-Tap Zero-PC Auto-OTA ==="
 RECOVERY_RAW="${STAGE_DIR}/recovery.img"
-TWRP_GTA4XL_URL="https://github.com/DragonFox-Project/twrp_device_samsung_universal9611/releases/download/3.7.0-12-0/twrp_3.7.0-12-0-gta4xl.img"
+TWRP_EXPECTED_SHA256="ad82d5b9d2bf461bc4a615f1d60f87b65788ae4587a2b53c22ad2f8dfe07ec2f"
+TWRP_MIRROR_URL="https://github.com/${GITHUB_REPOSITORY:-hishamahmedramadan2000-blip/SM-P615-OneUI8-GalaxyAI-Builder}/releases/download/p615-pinned-deps/twrp_3.7.0-12-0-gta4xl.img"
+TWRP_UPSTREAM_URL="https://github.com/DragonFox-Project/twrp_device_samsung_universal9611/releases/download/3.7.0-12-0/twrp_3.7.0-12-0-gta4xl.img"
 
-echo "Downloading TWRP 3.7.0 (gta4xl / SM-P615) from ${TWRP_GTA4XL_URL}..."
-if curl -fL --retry 3 --max-time 60 "$TWRP_GTA4XL_URL" -o "$RECOVERY_RAW"; then
-    REC_SZ="$(stat -c%s "$RECOVERY_RAW")"
-    REC_HDR="$(head -c 8 "$RECOVERY_RAW" | tr -cd 'A-Z!')"
-    if [ "$REC_HDR" = "ANDROID!" ] && [ "$REC_SZ" -gt 30000000 ] && [ "$REC_SZ" -le 67108864 ]; then
-        echo "[OK] Verified TWRP 3.7.0 gta4xl recovery (${REC_SZ} bytes, ANDROID! header, OpenRecoveryScript ready)"
+for TWRP_URL in "$TWRP_MIRROR_URL" "$TWRP_UPSTREAM_URL"; do
+    echo "Downloading TWRP 3.7.0 (gta4xl / SM-P615) from ${TWRP_URL}..."
+    if curl -fL --retry 3 --max-time 90 "$TWRP_URL" -o "$RECOVERY_RAW"; then
+        REC_SZ="$(stat -c%s "$RECOVERY_RAW")"
+        REC_HDR="$(head -c 8 "$RECOVERY_RAW" | tr -cd 'A-Z!')"
+        REC_SHA="$(sha256sum "$RECOVERY_RAW" | awk '{print $1}')"
+        if [ "$REC_HDR" = "ANDROID!" ] && [ "$REC_SZ" -gt 30000000 ] && [ "$REC_SZ" -le 67108864 ] && [ "$REC_SHA" = "$TWRP_EXPECTED_SHA256" ]; then
+            echo "[OK] Verified TWRP 3.7.0 gta4xl recovery (${REC_SZ} bytes, SHA-256 verified, OpenRecoveryScript ready)"
+            break
+        else
+            echo "[WARN] Downloaded TWRP failed verification (hdr=${REC_HDR}, sz=${REC_SZ}, sha=${REC_SHA}); trying next source..."
+            rm -f "$RECOVERY_RAW"
+        fi
     else
-        echo "[WARN] Downloaded TWRP header/size invalid (${REC_HDR}, ${REC_SZ} B); falling back to LineageOS Recovery..."
         rm -f "$RECOVERY_RAW"
     fi
-else
-    rm -f "$RECOVERY_RAW"
-fi
+done
 
 if [ ! -f "$RECOVERY_RAW" ]; then
     echo "Fallback: Fetching official LineageOS gta4xl recovery.img..."

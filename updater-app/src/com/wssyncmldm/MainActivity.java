@@ -64,8 +64,15 @@ public class MainActivity extends Activity {
             "https://raw.githubusercontent.com/__GITHUB_REPO__/main/ota.json";
     private static final String OTA_FILE_NAME = "SM-P615-OneUI-Update.zip";
     private static final String OTA_REL_DIR = Environment.DIRECTORY_DOWNLOADS + "/SoftwareUpdate/";
-    private static final String TWRP_OTA_PATH =
-            "/data/media/0/Download/SoftwareUpdate/" + OTA_FILE_NAME;
+
+    private static String getTwrpOtaPath() {
+        int userId = 0;
+        try {
+            userId = android.os.Process.myUid() / 100000;
+        } catch (Throwable ignored) {
+        }
+        return "/data/media/" + userId + "/Download/SoftwareUpdate/" + OTA_FILE_NAME;
+    }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -112,6 +119,16 @@ public class MainActivity extends Activity {
 
         // Ensure silent Wi-Fi update watcher is scheduled
         UpdateCheckService.schedulePeriodicCheck(this);
+
+        // Request POST_NOTIFICATIONS on Android 13+ as belt-and-suspenders backup to ROM default-permissions XML
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0) {
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 61502);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
 
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
@@ -221,9 +238,12 @@ public class MainActivity extends Activity {
 
         setContentView(scroll);
 
-        if (getIntent() != null && getIntent().getComponent() != null) {
-            String cls = getIntent().getComponent().getClassName();
-            if (cls != null && cls.endsWith("UserInitEntryActivity")) {
+        if (getIntent() != null) {
+            String act = getIntent().getAction();
+            String cls = getIntent().getComponent() != null ? getIntent().getComponent().getClassName() : null;
+            if ((cls != null && cls.endsWith("UserInitEntryActivity"))
+                    || "sec.fota.action.SOFTWARE_UPDATE".equals(act)
+                    || "com.p615.softwareupdate.ACTION_CHECK_UPDATE".equals(act)) {
                 checkForUpdate();
             }
         }
@@ -238,7 +258,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         String otaCode = getSysProp("ro.p615.ota.version_code", "1");
-        String baseDev = getSysProp("ro.p615.ota.base_device", "SM-X716B + Galaxy AI");
+        String baseDev = getSysProp("ro.p615.ota.base_device", "SM-P625 + SM-X716B AI");
         return getString(
                 R.string.device_summary_format,
                 oneUiHuman,
@@ -348,7 +368,9 @@ public class MainActivity extends Activity {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(45000);
-            conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/3.0");
+            conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/3.1");
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            conn.setUseCaches(false);
             int code = conn.getResponseCode();
             if (code == HttpURLConnection.HTTP_MOVED_PERM
                     || code == HttpURLConnection.HTTP_MOVED_TEMP
@@ -507,8 +529,9 @@ public class MainActivity extends Activity {
                 recDir.mkdirs();
             }
             File ors = new File(recDir, "openrecoveryscript");
-            String script = "install " + TWRP_OTA_PATH + "\n"
-                    + "cmd rm -f " + TWRP_OTA_PATH + "\n"
+            String otaPath = getTwrpOtaPath();
+            String script = "install " + otaPath + "\n"
+                    + "cmd rm -f " + otaPath + "\n"
                     + "reboot system\n";
             try (FileOutputStream fos = new FileOutputStream(ors)) {
                 fos.write(script.getBytes(StandardCharsets.UTF_8));

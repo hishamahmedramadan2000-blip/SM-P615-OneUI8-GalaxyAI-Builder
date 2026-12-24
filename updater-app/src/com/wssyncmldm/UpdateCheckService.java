@@ -59,9 +59,36 @@ public class UpdateCheckService extends JobService {
         }
     }
 
+    private HttpURLConnection openFollowingRedirects(String urlStr) throws Exception {
+        String current = urlStr;
+        for (int hops = 0; hops < 6; hops++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(15000);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/3.1");
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect");
+                current = new URL(new URL(current), loc).toString();
+                continue;
+            }
+            return conn;
+        }
+        throw new Exception("Too many redirects");
+    }
+
     @Override
     public boolean onStartJob(JobParameters params) {
         Executors.newSingleThreadExecutor().execute(() -> {
+            HttpURLConnection conn = null;
             try {
                 String otaUrl = getSysProp("ro.p615.ota.url", DEFAULT_OTA_URL);
                 int currentCode = 1;
@@ -70,10 +97,7 @@ public class UpdateCheckService extends JobService {
                 } catch (Exception ignored) {
                 }
 
-                HttpURLConnection conn = (HttpURLConnection) new URL(otaUrl).openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "SM-P615-SoftwareUpdate/3.0");
+                conn = openFollowingRedirects(otaUrl);
                 if (conn.getResponseCode() == 200) {
                     StringBuilder sb = new StringBuilder();
                     try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
@@ -90,9 +114,11 @@ public class UpdateCheckService extends JobService {
                         postUpdateNotification(vName);
                     }
                 }
-                conn.disconnect();
             } catch (Throwable ignored) {
             } finally {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Throwable ignored) {}
+                }
                 jobFinished(params, false);
             }
         });

@@ -11,9 +11,12 @@ Exits non-zero immediately if ANY check fails so a broken/experimental ZIP can n
 """
 
 import argparse
+import hashlib
+import os
 import pathlib
 import re
 import struct
+import subprocess
 import sys
 import tarfile
 import xml.etree.ElementTree as ET
@@ -208,7 +211,7 @@ def run_tree_checks(suite: VerificationSuite, firm_dir: pathlib.Path) -> None:
         f"privapp_xml_valid={xml_ok}, leftover_bloat={leftover_bloat or 'NONE'}, incompatible_hw_npu_libs={bad_npu or 'NONE'}",
     )
 
-    # Gate 7 (Tree): Settings-integrated Software Update APK (com.wssyncmldm) & OTA channel props
+    # Gate 7 (Tree): Settings-integrated Software Update APK (com.wssyncmldm), default-permissions & OTA signing parity
     ota_apk = sys_root / "priv-app" / "P615SoftwareUpdate" / "P615SoftwareUpdate.apk"
     ota_apk_ok, ota_apk_msg = verify_dex_jar(ota_apk)
     ota_perm_xml = perm_dir / "privapp-permissions-com.wssyncmldm-p615.xml"
@@ -219,12 +222,53 @@ def run_tree_checks(suite: VerificationSuite, firm_dir: pathlib.Path) -> None:
             ota_perm_ok = True
         except Exception:
             ota_perm_ok = False
+    def_perm_xml = sys_root / "etc" / "default-permissions" / "default-permissions-com.wssyncmldm.xml"
+    def_perm_ok = False
+    if def_perm_xml.is_file():
+        try:
+            txt = def_perm_xml.read_text(encoding="utf-8", errors="replace")
+            ET.fromstring(txt)
+            def_perm_ok = "POST_NOTIFICATIONS" in txt
+        except Exception:
+            def_perm_ok = False
+    expected_cert_sha = os.environ.get("P615_EXPECTED_OTA_CERT_SHA256", "").strip().lower()
+    cert_ok = True
+    cert_msg = "unchecked"
+    if expected_cert_sha and ota_apk.is_file():
+        cert_ok = False
+        try:
+            # Verify signing certificate SHA-256 via apksigner or META-INF/*.RSA PKCS7 cert extraction
+            actual_sha = ""
+            for bt_root in ("/usr/local/lib/android/sdk/build-tools",):
+                if pathlib.Path(bt_root).is_dir():
+                    cands = sorted(pathlib.Path(bt_root).glob("*/apksigner"))
+                    if cands:
+                        r = subprocess.run([str(cands[-1]), "verify", "--print-certs", str(ota_apk)], capture_output=True, text=True, timeout=20)
+                        m = re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", r.stdout)
+                        if m:
+                            actual_sha = m.group(1).lower()
+                            break
+            if not actual_sha:
+                # Fallback: extract X.509 cert via openssl pkcs7 from META-INF/*.RSA
+                with zipfile.ZipFile(ota_apk, "r") as zf:
+                    rsa_entries = [n for n in zf.namelist() if n.startswith("META-INF/") and n.endswith((".RSA", ".EC", ".DSA"))]
+                    if rsa_entries:
+                        p7 = zf.read(rsa_entries[0])
+                        r1 = subprocess.run(["openssl", "pkcs7", "-inform", "DER", "-print_certs"], input=p7, capture_output=True, timeout=15)
+                        if r1.returncode == 0 and b"BEGIN CERTIFICATE" in r1.stdout:
+                            r2 = subprocess.run(["openssl", "x509", "-outform", "DER"], input=r1.stdout, capture_output=True, timeout=15)
+                            if r2.returncode == 0 and r2.stdout:
+                                actual_sha = hashlib.sha256(r2.stdout).hexdigest().lower()
+            cert_ok = actual_sha == expected_cert_sha
+            cert_msg = f"match={cert_ok} ({actual_sha[:12] or 'missing'})"
+        except Exception as exc:
+            cert_msg = f"err={exc}"
     ota_url_prop = sprops.get("ro.p615.ota.url", "")
     stock_fota_absent = not (sys_root / "priv-app" / "FotaAgent").exists()
     suite.check(
-        "Gate 07: Settings-integrated Software Update APK (com.wssyncmldm) & OTA props",
-        ota_apk_ok and ota_perm_ok and ota_url_prop.startswith("https://") and stock_fota_absent,
-        f"apk={ota_apk_msg}, perm_xml={ota_perm_ok}, ota_url={ota_url_prop or 'MISSING'}, stock_fota_replaced={stock_fota_absent}",
+        "Gate 07: Settings-integrated Software Update APK (com.wssyncmldm), notif pre-grant & persistent cert",
+        ota_apk_ok and ota_perm_ok and def_perm_ok and cert_ok and ota_url_prop.startswith("https://") and stock_fota_absent,
+        f"apk={ota_apk_msg}, perm_xml={ota_perm_ok}, notif_default_grant={def_perm_ok}, cert={cert_msg}, ota_url={ota_url_prop or 'MISSING'}, stock_fota_replaced={stock_fota_absent}",
     )
 
 

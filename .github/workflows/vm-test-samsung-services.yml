@@ -1,12 +1,12 @@
-name: VM Deep Audit — All Samsung Services, Galaxy AI, KnoxPatch & Settings OTA (Build #9)
+name: VM Deep Audit — All Samsung Services, Galaxy AI, KnoxPatch & Settings OTA
 
 on:
   workflow_dispatch:
     inputs:
       ARTIFACT_ID:
-        description: "Verified ROM Artifact ID (Build #9 Exynos One UI 9.0 / Android 17)"
+        description: "Verified ROM Artifact ID (Exynos One UI 9.0 / Android 17)"
         required: true
-        default: "17721799444"
+        default: "17732240716"
 
 permissions:
   contents: read
@@ -14,8 +14,8 @@ permissions:
 
 jobs:
   audit-samsung-services-vm:
-    name: Mounted Build #9 Audit — 15 Samsung Services, KnoxPatch & SecSettings Integration
-    runs-on: ubuntu-22.04
+    name: Mounted Build Audit — 15 Samsung Services, Persistent Cert, KnoxPatch & SecSettings
+    runs-on: ubuntu-24.04
     steps:
       - name: Install EROFS, lpunpack, aapt & forensic tools
         run: |
@@ -193,6 +193,7 @@ jobs:
               "prop_iccc_cleared": "ro.config.iccc_version=" in bprop,
               "prop_wfd_hdcp_disabled": "wlan.wfd.hdcp=disable" in bprop,
               "prop_ota_url_present": "ro.p615.ota.url=https://" in bprop,
+              "ota_notif_default_grant_xml": (sys_root / "etc" / "default-permissions" / "default-permissions-com.wssyncmldm.xml").is_file(),
               "ff_ai_version": ff_map.get("SEC_FLOATING_FEATURE_COMMON_CONFIG_AI_VERSION"),
               "ff_ai_agent": ff_map.get("SEC_FLOATING_FEATURE_COMMON_SUPPORT_AI_AGENT"),
               "ff_dex_mode": ff_map.get("SEC_FLOATING_FEATURE_COMMON_CONFIG_DEX_MODE"),
@@ -243,7 +244,7 @@ jobs:
           sudo chmod 666 /dev/kvm || true
           ls -la /dev/kvm
 
-      - name: Download Build #9 P615SoftwareUpdate.apk
+      - name: Download P615SoftwareUpdate.apk
         uses: actions/download-artifact@v7
         with:
           name: SM-P615-Samsung-Services-VM-Report
@@ -259,7 +260,7 @@ jobs:
           script: |
             adb install -r -g /tmp/vm_art/P615SoftwareUpdate.apk
             adb logcat -c
-            echo "=== [FLOW 1] Settings UserInitEntryActivity -> Live Build #9 One UI 9.0 Fetch ==="
+            echo "=== [FLOW 1] Settings UserInitEntryActivity -> Live One UI 9.0 Fetch ==="
             adb shell am start -n com.wssyncmldm/com.wssyncmldm.UserInitEntryActivity
             sleep 8
             adb shell uiautomator dump /sdcard/ui1.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui1.xml | tr '>' '\n' | grep -oE 'text="[^"]+"' | head -n 25 || true
@@ -268,10 +269,10 @@ jobs:
             sleep 3
             echo "=== [FLOW 3] Background Auto-Update JobScheduler & Permissions Verification ==="
             adb shell dumpsys jobscheduler | grep -A 8 "com.wssyncmldm" | head -n 25 || true
-            adb shell dumpsys package com.wssyncmldm | grep -E "ACCESS_CACHE_FILESYSTEM|REBOOT|RECOVERY|INTERNET|RECEIVE_BOOT_COMPLETED" | head -n 15 || true
+            adb shell dumpsys package com.wssyncmldm | grep -E "ACCESS_CACHE_FILESYSTEM|REBOOT|RECOVERY|INTERNET|RECEIVE_BOOT_COMPLETED|POST_NOTIFICATIONS" | head -n 20 || true
             echo "=== [FLOW 4] LastUpdateActivity, ContentProvider & Zero-Crash Logcat Gate ==="
             adb shell content query --uri content://com.wssyncmldm.ContentProvider/updatehistory
             adb shell am start -n com.wssyncmldm/com.wssyncmldm.LastUpdateActivity
             sleep 3
             bash -c 'if adb logcat -d | grep -q "FATAL EXCEPTION"; then echo "[FAIL] Crash detected!"; exit 1; fi'
-            echo "[PASS] ALL 4 LIVE ANDROID KVM FLOWS PASSED FOR BUILD #9 ONE UI 9.0 WITH ZERO CRASHES!"
+            echo "[PASS] ALL 4 LIVE ANDROID KVM FLOWS PASSED FOR ONE UI 9.0 WITH ZERO CRASHES!"

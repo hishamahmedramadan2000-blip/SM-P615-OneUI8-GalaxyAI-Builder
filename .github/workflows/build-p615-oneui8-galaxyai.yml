@@ -1,7 +1,7 @@
 name: Build Verified One UI + Galaxy AI ROM & On-Device OTA for SM-P615
 
 on:
-  # On-demand ONLY (no forced daily/monthly spam): triggers whenever YOU want a new verified SM-P615 release!
+  # Triggered automatically ONLY when watch-samsung-updates.yml detects a brand-new Samsung release, or on manual dispatch!
   workflow_dispatch:
     inputs:
       TARGET_DEVICE:
@@ -60,7 +60,7 @@ on:
         default: "1"
 
       PUBLISH_OTA_CHANNEL:
-        description: "Publish GitHub Release & update ota.json for your tablet's built-in Software Update app"
+        description: "Publish GitHub Release & update ota.json ONLY AFTER 14 CI Gates + Inline 6-Stage Hardware VM Gate 15 PASS"
         required: true
         type: choice
         options:
@@ -70,11 +70,12 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   build-verified-p615-rom:
-    name: Build & Verify One UI + Galaxy AI + OTA (SM-P615)
-    runs-on: ubuntu-22.04
+    name: Build, Verify (14 CI + 6-Stage Hardware VM) & Publish OTA (SM-P615)
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout SM-P615 One UI + Galaxy AI Builder
@@ -86,14 +87,19 @@ jobs:
         run: |
           python3 builder/tests/run_self_tests.py
 
-      - name: Compile native Samsung-style Software Update app (P615SoftwareUpdate.apk)
+      - name: Compile persistent-signed Settings-integrated Software Update app (P615SoftwareUpdate.apk)
+        env:
+          OTA_SIGNING_PK8_B64: ${{ secrets.OTA_SIGNING_PK8_B64 }}
+          OTA_SIGNING_CERT_B64: ${{ secrets.OTA_SIGNING_CERT_B64 }}
+          REQUIRE_PERSISTENT_SIGNING: "true"
         run: |
           chmod +x builder/scripts/*.sh builder/scripts/*.py
           bash builder/scripts/build_ota_updater_apk.sh \
             --compile \
             "$(pwd)/builder" \
             "${{ github.repository }}" \
-            "/tmp/P615SoftwareUpdate.apk"
+            "/tmp/P615SoftwareUpdate.apk" \
+            "${{ github.run_number }}"
 
       - name: Maximize GitHub runner disk space
         uses: rokibhasansagar/slimhub_actions@v25.42.5
@@ -104,7 +110,7 @@ jobs:
           git clone --depth=1 https://github.com/SN-Abdullah-Al-Noman/GoFileDownloader.git quantum/GoFileDownloader
           chmod +x builder/scripts/*.sh builder/scripts/*.py
 
-      - name: Install kernel, SELinux, EROFS, AAPT2 & build dependencies
+      - name: Install kernel (Clang 14), SELinux, EROFS, QEMU ARM64, AAPT & build dependencies
         run: |
           export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update -yq
@@ -112,8 +118,10 @@ jobs:
             p7zip-full lz4 pigz erofs-utils android-sdk-libsparse-utils aapt \
             e2fsprogs secilc attr xz-utils zip unzip curl wget jq bc bison flex \
             libssl-dev libelf-dev clang lld llvm gcc-aarch64-linux-gnu \
-            gcc-arm-linux-gnueabi python3 python3-pip openjdk-17-jre-headless
-          pip3 install -r quantum/GoFileDownloader/requirements.txt
+            gcc-arm-linux-gnueabi python3 python3-pip openjdk-17-jre-headless \
+            qemu-user-static binutils cpio openssl
+          sudo apt-get install -yq --no-install-recommends clang-14 lld-14 llvm-14 || true
+          pip3 install --break-system-packages -r quantum/GoFileDownloader/requirements.txt
 
       - name: Configure workspace paths & QuantumROM environment
         run: |
@@ -145,6 +153,7 @@ jobs:
             echo "PATCH_FLAG_SECURE=True"
             echo "PATCH_SECURE_FOLDER=True"
             echo "PATCH_BLUETOOTH_LIBRARY=True"
+            echo "P615_EXPECTED_OTA_CERT_SHA256=b0d0f8794ba8591717d2168480557a6114a50adf5125ab853ecbf9d8753a91d4"
             echo "_JAVA_OPTIONS=-Xmx6g"
           } >> "$GITHUB_ENV"
           mkdir -p "${QUANTUM_DIR}/FW" "${QUANTUM_DIR}/OUT/logs" "${QUANTUM_DIR}/WORK"
@@ -323,7 +332,7 @@ jobs:
             PATCH_SELINUX "$FIRM_DIR"
             DISABLE_SECURITY "$FIRM_DIR"
 
-            # Install Exynos 9611 VNDK v33 APEX + synchronized system_ext VINTF manifest (supports BOTH Android 16 & Android 17 / One UI 9.0!)
+            # Install Exynos 9611 VNDK v33 APEX + synchronized system_ext VINTF manifest (prefers self-hosted permanent mirror!)
             TARGET_SYS_EXT_DIR="$(GET_SYSTEM_EXT_DIR "$FIRM_DIR")"
             [ -n "$TARGET_SYS_EXT_DIR" ] || TARGET_SYS_EXT_DIR="${FIRM_DIR}/system/system/system_ext"
             mkdir -p "${TARGET_SYS_EXT_DIR}/apex" "${TARGET_SYS_EXT_DIR}/etc/vintf"
@@ -332,21 +341,25 @@ jobs:
             CUR_SDK="$(grep -m1 '^ro.system.build.version.sdk=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r' || echo 36)"
             VNDK_INSTALLED=0
             if [ "${CUR_SDK:-36}" -ge 37 ]; then
-                echo "[A17 BRIDGE] Detected Android 17+ (SDK ${CUR_SDK}) — fetching official QuantumROM Android-17_SDK-37.0 VNDK v33 APEX & VINTF manifest..."
+                echo "[A17 BRIDGE] Detected Android 17+ (SDK ${CUR_SDK}) — fetching pinned Android-17 SDK-37 VNDK v33 APEX & VINTF manifest..."
                 mkdir -p "$WORK_DIR/vndk17"
-                if curl -fL --retry 3 \
-                    "https://github.com/SN-Abdullah-Al-Noman/QuantumROM/releases/download/VNDKS/Android-17_SDK-37.0.zip" \
-                    -o "$WORK_DIR/vndk17/vndk17.zip" \
-                   && unzip -qo "$WORK_DIR/vndk17/vndk17.zip" "33/*" -d "$WORK_DIR/vndk17" \
-                   && [ -f "$WORK_DIR/vndk17/33/apex/com.android.vndk.v33.apex" ]; then
-                    cp -f "$WORK_DIR/vndk17/33/apex/com.android.vndk.v33.apex" "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
-                    if [ -f "$WORK_DIR/vndk17/33/etc/vintf/manifest.xml" ]; then
-                        cp -f "$WORK_DIR/vndk17/33/etc/vintf/manifest.xml" "${TARGET_SYS_EXT_DIR}/etc/vintf/manifest.xml"
-                        chmod 0644 "${TARGET_SYS_EXT_DIR}/etc/vintf/manifest.xml"
+                VNDK_MIRROR="https://github.com/${{ github.repository }}/releases/download/p615-pinned-deps/Android-17_SDK-37.0-vndk33.zip"
+                VNDK_UPSTREAM="https://github.com/SN-Abdullah-Al-Noman/QuantumROM/releases/download/VNDKS/Android-17_SDK-37.0.zip"
+                for vurl in "$VNDK_MIRROR" "$VNDK_UPSTREAM"; do
+                    rm -rf "$WORK_DIR/vndk17"/*
+                    if curl -fL --retry 3 "$vurl" -o "$WORK_DIR/vndk17/vndk17.zip" \
+                       && unzip -qo "$WORK_DIR/vndk17/vndk17.zip" "33/*" -d "$WORK_DIR/vndk17" \
+                       && [ -f "$WORK_DIR/vndk17/33/apex/com.android.vndk.v33.apex" ]; then
+                        cp -f "$WORK_DIR/vndk17/33/apex/com.android.vndk.v33.apex" "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
+                        if [ -f "$WORK_DIR/vndk17/33/etc/vintf/manifest.xml" ]; then
+                            cp -f "$WORK_DIR/vndk17/33/etc/vintf/manifest.xml" "${TARGET_SYS_EXT_DIR}/etc/vintf/manifest.xml"
+                            chmod 0644 "${TARGET_SYS_EXT_DIR}/etc/vintf/manifest.xml"
+                        fi
+                        echo "[OK] Installed Android 17 SDK-37 VNDK v33 APEX + VINTF manifest from ${vurl}!"
+                        VNDK_INSTALLED=1
+                        break
                     fi
-                    echo "[OK] Installed official Android 17 SDK-37 VNDK v33 APEX + VINTF manifest!"
-                    VNDK_INSTALLED=1
-                fi
+                done
                 rm -rf "$WORK_DIR/vndk17"
             fi
             if [ "$VNDK_INSTALLED" -ne 1 ]; then
@@ -354,12 +367,11 @@ jobs:
             fi
             chmod 0644 "${TARGET_SYS_EXT_DIR}/apex/com.android.vndk.v33.apex"
 
-            # Guarantee system_ext/etc/vintf/manifest.xml declares VNDK 33 (not SM-P625's VNDK 31!)
             if [ -f "${TARGET_SYS_EXT_DIR}/etc/vintf/manifest.xml" ]; then
                 sed -i 's|<version>31</version>|<version>33</version>|g' "${TARGET_SYS_EXT_DIR}/etc/vintf/manifest.xml" || true
             fi
 
-            # Install dedicated Samsung-style Software Update app into /system/priv-app/
+            # Install dedicated Samsung-style Software Update app into /system/priv-app/ + POST_NOTIFICATIONS default-permissions
             bash "$BUILDER_DIR/scripts/build_ota_updater_apk.sh" \
               --install \
               "/tmp/P615SoftwareUpdate.apk" \
@@ -382,14 +394,14 @@ jobs:
             bash "$BUILDER_DIR/scripts/tune_p615_performance.sh" "$FIRM_DIR" "$SIM_SLOTS_VAL"
             bash "$BUILDER_DIR/scripts/patch_p615_cil.sh" "$FIRM_DIR" "$OUT_DIR"
 
-            # HARD VERIFICATION GATE (Stage 1: Tree)
+            # HARD VERIFICATION GATE (Stage 1: Tree, including persistent signing cert & notif default-permissions)
             python3 "$BUILDER_DIR/scripts/verify_rom_build.py" \
               --stage tree \
               --firm-dir "$FIRM_DIR" \
               --out-dir "$OUT_DIR"
           } 2>&1 | tee "${OUT_DIR}/logs/step11_patch_and_verify_tree.log"
 
-      - name: Pack EROFS/ext4 images, compile SM-P615 kernel & verify final Odin/OTA builds
+      - name: Pack EROFS/ext4 images, compile SM-P615 kernel & verify final Odin/OTA builds (14/14 Gates)
         working-directory: ${{ env.QUANTUM_DIR }}
         run: |
           set -o pipefail
@@ -401,14 +413,14 @@ jobs:
             O_UI="$(grep -m1 '^ro.build.version.oneui=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r')"
             S_PATCH="$(grep -m1 '^ro.build.version.security_patch=' "$FIRM_DIR/system/system/build.prop" | cut -d= -f2 | tr -d '\r')"
             {
-              echo "DETECTED_ANDROID=${A_REL:-16}"
-              echo "DETECTED_ONEUI=${O_UI:-80000}"
-              echo "DETECTED_SEC_PATCH=${S_PATCH:-2026-12}"
-              echo "DETECTED_BUILD_V=${B_V:-OneUI8}"
+              echo "DETECTED_ANDROID=${A_REL:-17}"
+              echo "DETECTED_ONEUI=${O_UI:-90000}"
+              echo "DETECTED_SEC_PATCH=${S_PATCH:-2026-11-05}"
+              echo "DETECTED_BUILD_V=${B_V:-OneUI9}"
             } >> "$GITHUB_ENV"
 
-            BUILD_PROP "$FIRM_DIR" "system" "ro.build.display.id" "${B_ID} ${B_V}: OneUI A${A_REL:-16} GalaxyAI SM-P615"
-            BUILD_PROP "$FIRM_DIR" "product" "ro.build.display.id" "${B_ID} ${B_V}: OneUI A${A_REL:-16} GalaxyAI SM-P615"
+            BUILD_PROP "$FIRM_DIR" "system" "ro.build.display.id" "${B_ID} ${B_V}: OneUI A${A_REL:-17} GalaxyAI SM-P615"
+            BUILD_PROP "$FIRM_DIR" "product" "ro.build.display.id" "${B_ID} ${B_V}: OneUI A${A_REL:-17} GalaxyAI SM-P615"
 
             BUILD_IMG "$FIRM_DIR" "all" "$OUTPUT_FILESYSTEM" "$OUT_DIR"
             rm -rf "$FIRM_DIR" "$WORK_DIR"
@@ -434,7 +446,16 @@ jobs:
             cat "${OUT_DIR}/VERIFICATION_REPORT.txt"
           } 2>&1 | tee "${OUT_DIR}/logs/step12_pack_kernel_and_verify.log"
 
-      - name: Upload Failure Diagnostic Logs (only if build fails)
+      - name: Inline Gate 15 — 6-Stage Hardware VM Mount, 46-Daemon ELF, 64-HW-Lib, 0-Dup & QEMU ARM64 Audit (BEFORE Publishing!)
+        run: |
+          set -o pipefail
+          chmod +x "$BUILDER_DIR/scripts/run_inline_vm_gate.sh"
+          bash "$BUILDER_DIR/scripts/run_inline_vm_gate.sh" \
+            "$BUILDER_DIR" \
+            "$OUT_DIR" \
+            "$OUTPUT_FILESYSTEM" 2>&1 | tee "${OUT_DIR}/logs/step13_inline_vm_gate15.log"
+
+      - name: Upload Failure Diagnostic Logs (only if build or VM gate fails)
         if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -443,7 +464,20 @@ jobs:
           path: |
             ${{ env.OUT_DIR }}/logs/*.log
             ${{ env.OUT_DIR }}/VERIFICATION_REPORT.txt
+            ${{ env.OUT_DIR }}/vm_boot_report.json
             ${{ env.OUT_DIR }}/galaxy_ai_transplant_report.json
+
+      - name: Auto-Notify Owner via GitHub Issue if Build or VM Gate Fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 "$BUILDER_DIR/scripts/notify_github_issue.py" \
+            --repo "${{ github.repository }}" \
+            --marker "p615-alert-build-failure" \
+            --action alert \
+            --title "[SM-P615 Build Alert] Build #${{ github.run_number }} stopped before OTA publish" \
+            --body "### Build #${{ github.run_number }} was safely blocked before touching ota.json\n\n- Your tablet remains **100% safe** on its previous verified version.\n- Inspect logs & failure artifact: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
       - name: Upload Verified SM-P615 One UI + Galaxy AI ROM Artifact
         uses: actions/upload-artifact@v7
@@ -454,30 +488,31 @@ jobs:
             ${{ env.OUT_DIR }}/SM-P615-Odin-Recovery-Kit.tar
             ${{ env.OUT_DIR }}/OneUI-GalaxyAI-SM-P615-OTA.zip
             ${{ env.OUT_DIR }}/VERIFICATION_REPORT.txt
+            ${{ env.OUT_DIR }}/vm_boot_report.json
             ${{ env.OUT_DIR }}/SHA256SUMS.txt
             ${{ env.OUT_DIR }}/galaxy_ai_transplant_report.json
             ${{ env.OUT_DIR }}/boot.img
             ${{ env.OUT_DIR }}/dtbo.img
             ${{ env.OUT_DIR }}/vbmeta_disabled.img
 
-      - name: Publish Dedicated SM-P615 OTA Release & Update ota.json
+      - name: Publish Dedicated SM-P615 OTA Release & Update ota.json (Only After ALL Gates + VM Pass!)
         if: ${{ inputs.PUBLISH_OTA_CHANNEL == 'True' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          OUI_RAW="${DETECTED_ONEUI:-80000}"
+          OUI_RAW="${DETECTED_ONEUI:-90000}"
           OUI_STR="$((OUI_RAW / 10000)).$(((OUI_RAW % 10000) / 100))"
-          TAG="SM-P615-OneUI${OUI_STR}-A${DETECTED_ANDROID:-16}-b${{ github.run_number }}"
+          TAG="SM-P615-OneUI${OUI_STR}-A${DETECTED_ANDROID:-17}-b${{ github.run_number }}"
           python3 "$BUILDER_DIR/scripts/publish_ota_release.py" \
             --repo "${{ github.repository }}" \
             --tag "$TAG" \
             --out-dir "$OUT_DIR" \
             --ota-json "$BUILDER_DIR/ota.json" \
             --version-code "${{ github.run_number }}" \
-            --android-version "${DETECTED_ANDROID:-16}" \
+            --android-version "${DETECTED_ANDROID:-17}" \
             --oneui-raw "$OUI_RAW" \
-            --security-patch "${DETECTED_SEC_PATCH:-2026-12-05}" \
-            --build-id "${DETECTED_BUILD_V:-OneUI8}" \
+            --security-patch "${DETECTED_SEC_PATCH:-2026-11-05}" \
+            --build-id "${DETECTED_BUILD_V:-OneUI9}" \
             --target-device "${TARGET_DEVICE}" \
             --ai-donor "${AI_DONOR_MODEL_VAL}"
 
@@ -488,3 +523,10 @@ jobs:
           git commit -m "Publish SM-P615 OTA channel update (${TAG})" || true
           git pull --rebase origin main || true
           git push origin main
+
+          # Auto-resolve any prior build failure alert now that this release succeeded!
+          python3 scripts/notify_github_issue.py \
+            --repo "${{ github.repository }}" \
+            --marker "p615-alert-build-failure" \
+            --action resolve \
+            --body "Resolved automatically by verified release **${TAG}** (14/14 CI Gates + Inline 6-Stage Hardware VM Gate 15 PASSED)."

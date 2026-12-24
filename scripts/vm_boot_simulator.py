@@ -577,9 +577,13 @@ def audit_elf_and_vndk_libs(sys_root: pathlib.Path, vnd_root: pathlib.Path, work
     res["details"]["all_vendor_hw_so_broken"] = hw_so_broken
     res["details"]["vendor_subsystem_daemons"] = subsystem_status
     if all_hal_daemons_broken:
-        res["warnings"].append(f"{len(all_hal_daemons_broken)} vendor daemons have unresolved libs: {all_hal_daemons_broken[:5]}")
+        res["blockers"].append(
+            f"HARD BLOCKER: {len(all_hal_daemons_broken)} SM-P615 vendor hardware daemons have unresolved shared libs: {all_hal_daemons_broken[:5]}"
+        )
     if hw_so_broken:
-        res["warnings"].append(f"{len(hw_so_broken)} vendor hw/*.so have unresolved libs: {hw_so_broken[:5]}")
+        res["blockers"].append(
+            f"HARD BLOCKER: {len(hw_so_broken)} SM-P615 vendor hw/*.so HAL libraries have unresolved shared libs: {hw_so_broken[:5]}"
+        )
 
     if res["blockers"]:
         res["status"] = "FAIL"
