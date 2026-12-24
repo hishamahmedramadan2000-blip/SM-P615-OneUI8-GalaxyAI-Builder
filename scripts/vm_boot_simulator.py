@@ -240,15 +240,18 @@ def audit_vintf_compatibility(sys_root: pathlib.Path, vnd_root: pathlib.Path, se
             "CRITICAL: hwservicemanager is REMOVED in this OS base! SM-P615 Android 13 HIDL vendor HALs (Audio, Camera, RIL, Composer) CANNOT register without hwservicemanager!"
         )
 
-    # Check system_ext VINTF manifest declares VNDK 33 & verify core HIDL client libs exist for SM-P615!
+    # Check system_ext VINTF manifest declares VNDK 33 (<vendor-ndk><version>33</version></vendor-ndk> or <vndk>)!
     sext_vndk_versions = []
+    sext_manifest_preview = ""
     for sr in resolve_sext_roots(sys_root, sext_root):
         sm = sr / "etc" / "vintf" / "manifest.xml"
         if sm.is_file():
             txt = sm.read_text(encoding="utf-8", errors="replace")
-            sext_vndk_versions.extend(re.findall(r"<vndk>\s*<version>(\d+)</version>", txt))
+            sext_manifest_preview = txt[:400]
+            sext_vndk_versions.extend(re.findall(r"<(?:vendor-ndk|vndk)>\s*<version>(\d+)</version>", txt))
     res["details"]["system_ext_manifest_vndk"] = sext_vndk_versions
-    if sext_vndk_versions and "33" not in sext_vndk_versions:
+    res["details"]["system_ext_manifest_preview"] = sext_manifest_preview
+    if not sext_vndk_versions or "33" not in sext_vndk_versions:
         res["blockers"].append(
             f"CRITICAL VNDK MANIFEST MISMATCH: system_ext/etc/vintf/manifest.xml declares VNDK {sext_vndk_versions} instead of 33!"
         )
@@ -379,6 +382,42 @@ def audit_init_and_bpf_414(sys_root: pathlib.Path, prod_root: pathlib.Path, vnd_
         if b"vndk" not in lc_bytes.lower():
             res["warnings"].append("linkerconfig binary may have dropped legacy VNDK support in Android 17!")
 
+    # Inspect tethering APEX payload & SM-P615 hardware assets (cameradata, sensorhub, SoundBooster, BT, S-Pen, Battery/IMS)
+    tether_info = {}
+    for root in [sys_root, prod_root] + resolve_sext_roots(sys_root, sext_root):
+        adir = root / "apex"
+        if not adir.is_dir():
+            continue
+        for tp in sorted(adir.glob("*tether*.apex")):
+            tether_info["file"] = tp.name
+            tether_info["size_bytes"] = tp.stat().st_size
+            try:
+                with zipfile.ZipFile(tp, "r") as zf:
+                    tether_info["entries"] = zf.namelist()[:10]
+                    if "apex_manifest.pb" in zf.namelist():
+                        mb = zf.read("apex_manifest.pb")
+                        ver_hits = re.findall(rb"3[4-7]\d{7}", mb)
+                        tether_info["manifest_version_codes"] = [v.decode() for v in ver_hits[:5]]
+                    elif "apex_manifest.json" in zf.namelist():
+                        tether_info["manifest_json"] = zf.read("apex_manifest.json").decode("utf-8", "replace")[:200]
+            except Exception as e:
+                tether_info["inspect_err"] = str(e)
+    res["details"]["tethering_apex_audit"] = tether_info
+    res["details"]["sm_p615_hardware_assets"] = {
+        "cameradata_files": len(list((sys_root / "cameradata").rglob("*"))) if (sys_root / "cameradata").is_dir() else 0,
+        "sensorhub_files": len(list((sys_root / "etc" / "sensorhub").rglob("*"))) if (sys_root / "etc" / "sensorhub").is_dir() else 0,
+        "soundbooster_64": bool(list((sys_root / "lib64").glob("*SoundBooster*.so"))),
+        "soundbooster_32": bool(list((sys_root / "lib").glob("*SoundBooster*.so"))),
+        "bt_jni_present": (sys_root / "lib64" / "libbluetooth_jni.so").is_file(),
+        "spen_usp_xml": [p.name for p in (sys_root / "etc" / "permissions").glob("*spen*")] if (sys_root / "etc" / "permissions").is_dir() else [],
+        "device_care_or_sdhms": [
+            p.name for tier in ("priv-app", "app")
+            if (sys_root / tier).is_dir()
+            for p in (sys_root / tier).iterdir()
+            if p.is_dir() and any(k in p.name.lower() for k in ("smartmanager", "devicehealth", "imsservice", "unifiedwfc", "teleservice"))
+        ],
+    }
+
     if res["blockers"]:
         res["status"] = "FAIL"
     elif res["warnings"]:
@@ -491,11 +530,56 @@ def audit_elf_and_vndk_libs(sys_root: pathlib.Path, vnd_root: pathlib.Path, work
 
     res["details"]["elf_checks"] = elf_report
 
-    # Check vendor 32-bit vs 64-bit HAL usage
+    # Check vendor 32-bit vs 64-bit HAL usage AND exhaustively audit EVERY /vendor/bin/hw/* daemon & /vendor/lib{,64}/hw/*.so!
     v32_hals = sorted(p.name for p in (vnd_root / "lib" / "hw").glob("*.so")) if (vnd_root / "lib" / "hw").is_dir() else []
     v64_hals = sorted(p.name for p in (vnd_root / "lib64" / "hw").glob("*.so")) if (vnd_root / "lib64" / "hw").is_dir() else []
     res["details"]["vendor_32bit_hals_count"] = len(v32_hals)
     res["details"]["vendor_64bit_hals_count"] = len(v64_hals)
+
+    all_hal_daemons_checked = 0
+    all_hal_daemons_broken = []
+    subsystem_status = {}
+    hw_bin_dir = vnd_root / "bin" / "hw"
+    extra_vnd_bins = [vnd_root / "bin" / b for b in ("rild", "cbd", "wificond", "wpa_supplicant") if (vnd_root / "bin" / b).is_file()]
+    daemons = (sorted(hw_bin_dir.iterdir()) if hw_bin_dir.is_dir() else []) + extra_vnd_bins
+    for dbin in daemons:
+        if not dbin.is_file() or dbin.is_symlink():
+            continue
+        hdr = dbin.read_bytes()[:5]
+        if hdr[:4] != b"\x7fELF":
+            continue
+        is64 = hdr[4] == 2
+        pool = avail64 if is64 else avail32
+        needed = get_dt_needed(dbin)
+        missing = [lib for lib in needed if lib not in pool]
+        all_hal_daemons_checked += 1
+        subsystem_status[f"{dbin.name} ({'64' if is64 else '32'}b)"] = "OK" if not missing else f"MISSING:{missing}"
+        if missing:
+            all_hal_daemons_broken.append({"bin": dbin.name, "bits": 64 if is64 else 32, "missing": missing})
+
+    hw_so_checked = 0
+    hw_so_broken = []
+    for bits, hdir, pool in [(64, vnd_root / "lib64" / "hw", avail64), (32, vnd_root / "lib" / "hw", avail32)]:
+        if not hdir.is_dir():
+            continue
+        for so in sorted(hdir.glob("*.so")):
+            if so.is_symlink():
+                continue
+            needed = get_dt_needed(so)
+            missing = [lib for lib in needed if lib not in pool]
+            hw_so_checked += 1
+            if missing:
+                hw_so_broken.append({"so": so.name, "bits": bits, "missing": missing})
+
+    res["details"]["all_vendor_daemons_audited"] = all_hal_daemons_checked
+    res["details"]["all_vendor_daemons_broken"] = all_hal_daemons_broken
+    res["details"]["all_vendor_hw_so_audited"] = hw_so_checked
+    res["details"]["all_vendor_hw_so_broken"] = hw_so_broken
+    res["details"]["vendor_subsystem_daemons"] = subsystem_status
+    if all_hal_daemons_broken:
+        res["warnings"].append(f"{len(all_hal_daemons_broken)} vendor daemons have unresolved libs: {all_hal_daemons_broken[:5]}")
+    if hw_so_broken:
+        res["warnings"].append(f"{len(hw_so_broken)} vendor hw/*.so have unresolved libs: {hw_so_broken[:5]}")
 
     if res["blockers"]:
         res["status"] = "FAIL"
